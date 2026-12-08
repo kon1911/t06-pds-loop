@@ -165,3 +165,106 @@
 - 회고 API는 화면과 연결하지 않았다(02-2c).
 
 커밋 전 점검(02-2b): 스테이징 16개 파일, 약 95KB(10MB 미만). node_modules·dist·playwright-report·test-results·test-logs·e2e-artifacts·`.env` 미포함. 스테이징 파일의 연결 문자열·Neon 비밀번호·토큰·개인키·`VITE_` 변수 패턴 0건(값 미출력). 이 커밋 시점에 이미 시작한 02-2c 화면 작업 파일(`apps/web/src/` 일부)은 스테이징하지 않고 제외했다.
+
+---
+
+## 02-2c 화면 전환 · 실제 API E2E (2026-12-08)
+
+### 1) 요약
+- 모든 화면(대시보드·계획 관리·실행 기록·회고 분석)을 실제 API로 전환하고, STEP 01의 미리보기 저장소·상태 선택기·화면 집계 코드를 삭제했다. 화면의 숫자는 모두 서버 응답 값이며, 프로덕션 번들 검사(`pnpm run build`에 포함)가 미리보기·상태 선택기·집계 문자열 0건을 확인한다.
+- 실행 기록 화면: 서울 시각 입력 → UTC 저장, 기록마다 "자동 계산"/"직접 입력" 표시, 서버 400 이유 표시, "자동 계산으로 되돌리기". 완료 버튼은 클릭마다 UUID 키를 만들고 실패 후 재시도 때 같은 키를 다시 보낸다.
+- E2E 15/15(pds-test, 테스트가 만든 데이터만 생성·삭제, 실행 후 7개 테이블 0행), DB·API 76/76, 단위 5/5. 평가 기준 33개를 로컬 PASS로 바꿨다(배포 PASS 0개).
+
+### 2) 변경 파일 목록
+| 파일 | 변경 내용 |
+|---|---|
+| `apps/web/src/api.ts` (신규) | API 클라이언트·타입. 오류는 서버 `{error:{code,message}}`의 message를 그대로 전달, 네트워크 실패는 status 0 |
+| `apps/web/src/time.ts` (신규) | 서울 입력값 ↔ UTC ISO 변환, 서울 표시 |
+| `apps/web/src/ui.tsx` (신규) | `useLoad`·`Loaded`(로딩·오류·다시 시도), `Modal`, `SaveError`, 폼 읽기 |
+| `apps/web/src/main.tsx` | 미리보기 저장소·상태 선택기 삭제, 계획 목록을 API로 불러와 화면에 공유, 안내 문구 상수 `NOTICE`(한 줄 문자열), 머리글 날짜를 서울 시간대로, 내보내기 화면은 "준비 중" 안내 |
+| `apps/web/src/Plans.tsx` (신규) | 계획 목록·생성·수정(변경 사유 필수, `expectedVersion` 전송)·버전 이력·보관, 대상 계획 선택기 |
+| `apps/web/src/Tasks.tsx` (신규) | 할 일 목록(서버 검색·필터·정렬), 생성·수정·삭제, 완료/완료 취소(키 재사용), 실행 기록 목록·추가·수정·되돌리기 |
+| `apps/web/src/See.tsx` (신규) | 회고 집계(`review-summary` 값 그대로), 회고 작성·수정 |
+| `apps/web/src/Overview.tsx` | 서버 집계 + 진행 중 할 일(마감일순, 서버 정렬)로 다시 작성. 화면 집계 차트(시간 차트·상태 분포) 삭제 |
+| `apps/web/src/preview.ts`, `model.ts`, `Editor.tsx`, `Pages.tsx` | 삭제(미리보기 데이터·화면 집계·미리보기 편집기) |
+| `apps/web/src/style.css` | 미리보기 선택기 스타일 삭제, 목록·실행 기록·오류 문구 스타일 추가 |
+| `apps/api/src/server.ts` | `PDS_DB_TARGET=test`면 pds-test(pooled)에 연결. 테스트 호스트가 비었거나 개발 DB와 같으면 시작 거부(값 미출력) |
+| `scripts/check-bundle.ts` (신규) | `dist/` 검사: 금지 문자열 17종(미리보기·상태 선택기·예시 데이터·`summarize`·`jsxDEV`·비밀값 이름·연결 문자열·`VITE_`) 0건, 안내 문구 포함 |
+| `package.json` | `build` = `vite build && node scripts/check-bundle.ts` |
+| `playwright.config.ts` | API 서버(pds-test, 3101번)와 Vite(4174번, /api → 3101)를 함께 띄움, 기존 서버 재사용 안 함, 브라우저 시간대 America/Los_Angeles, global-setup |
+| `tests/e2e/global-setup.ts`, `fixtures.ts` (신규) | pds-test 확인·마이그레이션, DB 대조용 연결, 테스트가 만든 계획 기록(요청 가로채기) → 끝나면 그 계획과 하위 데이터만 삭제 |
+| `tests/e2e/ui.spec.ts` | 안내 문구 글자 단위 비교, 3개 화면 폭·2개 테마 레이아웃, 키보드, 로딩·서버 연결 실패·빈 상태·저장 실패 |
+| `tests/e2e/app.spec.ts` (신규) | 계획·할 일·완료·실행 기록·회고·XSS·더블클릭 흐름(7개) |
+| `tests/unit/model.test.ts` → `tests/unit/time.test.ts`, `tests/unit/api.test.ts` | 미리보기·화면 집계 단위 테스트 삭제, 시각 변환·API 오류 처리 테스트 추가 |
+| `docs/ACCEPTANCE_MATRIX.md` | 33개 기준 로컬 PASS(테스트 이름 기재), C33·C36·C83 PENDING 사유 갱신 |
+| `docs/ARCHITECTURE.md`, `README.md` | 화면 구조(집계 금지·키 재사용·시각·번들 검사·E2E 구성), 실행 명령 |
+| `docs/screenshots/overview-*.png` | 실제 API 화면(E2E 테스트 데이터)으로 교체 |
+
+### 3) 실행한 명령과 테스트 결과
+| 명령 | 결과 |
+|---|---|
+| `pnpm run typecheck` | 오류 0 |
+| `pnpm test` | 5/5 |
+| `pnpm run build` | JS 258.49kB(gzip 80.13kB), CSS 14.18kB. `[check-bundle] 통과: 파일 3개, 금지 문자열 17종 0건, 안내 문구 포함` |
+| 번들 검사 동작 확인 | `dist/assets/`에 "미리보기 데이터" 문자열 파일을 임시로 넣으면 실패(종료 코드 1), 지우면 통과 |
+| `grep innerHTML·dangerouslySetInnerHTML apps/web/src` | 0건. `summarize`·`preview`·`미리보기`도 0건 |
+| `pnpm run test:db` | 76/76 (`test-logs/db/test-db-2026-12-08T13-05-45-737Z.log`) |
+| `pnpm run test:e2e` 1회차 | 12/14. 실패 2건 모두 **제 테스트 코드 실수**: `getByRole("button", { name: /보고서 초안/ })`가 할 일 열기 버튼과 "완료: 보고서 초안" 버튼 두 개에 걸림(strict mode violation). 열기 버튼(`.taskopen`)으로 지정해 수정 |
+| 재실행 | 1건 실패: `getByLabel("닫기")`가 "메뉴 닫기"까지 걸림(제 테스트 코드 실수). 대화상자 안 "닫기" 버튼으로 지정하고 저장 완료 알림을 기다리게 수정 |
+| E2E 후 pds-test 행 수 조회 | **계획 1개·버전 2개가 남음**. 처음엔 응답 이벤트로 ID를 읽다가 새로고침 때문에 놓친다고 판단해 요청 가로채기로 바꿨으나, 그 뒤 3회 실행에서 매번 1개씩 남았다. 실제 원인은 계획 테스트가 정리 fixture(`created`)를 인자로 쓰지 않아 **fixture 자체가 실행되지 않은 것**이었다. `auto: true`로 바꾸고 남은 E2E 계획 4개(제목 "E2E "로 시작)를 pds-test에서 삭제 |
+| 수정 후 E2E 2회 | 14/14, 14/14, 실행 후 7개 테이블 모두 0행 |
+| 근거 보강 후(C21 더블클릭·C34 실행 기록·회고 DB 재조회·C35 새 브라우저) | app.spec 7/7, 0행 |
+| 최종 전체 실행 | typecheck 0 · 단위 5/5 · build+번들 검사 통과 · DB·API 76/76 · **E2E 15/15** · pds-test 0행 |
+
+E2E 테스트(이름 그대로):
+- `tests/e2e/ui.spec.ts`: 첫 화면 안내 문구가 CLAUDE.md 문구와 글자 단위로 같다 / 탐색·테마·레이아웃 1440 / 768 / 390 / 키보드: 본문으로 이동, Esc로 대화상자 닫기 / 로딩 상태와 서버 연결 실패 후 다시 시도 / 빈 상태: 할 일이 없는 계획은 빈 목록과 0 집계를 서버 값으로 보여 준다 / 저장 실패: 서버가 거부한 이유를 보여 주고 입력값을 유지한다
+- `tests/e2e/app.spec.ts`: 계획: 생성 → 변경 사유 없이 수정 거부 → 수정(V2) → 새로고침 후 복원, DB에 저장 / 할 일: 생성·수정, 검색·필터·정렬이 서버 결과와 같다 / 완료: 실패 후 재시도는 같은 키를 보내고 완료 기록은 1건, 회고 완료 수 +1, 완료 취소·삭제 / 실행 기록: 서울 시각 입력 → UTC 저장, 자동 계산/직접 입력 표시, 400 이유, 되돌리기 / 회고: 화면 숫자가 서버 집계 응답과 같고, 회고를 작성·수정한다 / 스크립트 형태의 문자열은 실행되지 않고 텍스트로 보인다 / 완료 버튼을 연속으로 두 번 눌러도 완료 기록은 1건이고 완료 수는 1만 는다
+
+확인 방법 요점:
+- 안내 문구: E2E가 `CLAUDE.md`에서 따옴표 안 문구를 읽어 화면 `textContent`와 코드 포인트 배열로 비교(일치, 길이 동일).
+- 화면 집계 금지: 회고 E2E에서 `review-summary` 응답을 가로채 값을 바꾸면(계획 수 999, 실제 12345분) 화면이 그 값을 그대로 보여 준다 → 화면이 다시 계산하지 않음.
+- 완료 키 재사용: 첫 완료 요청을 네트워크 단에서 끊고 다시 누르면 두 요청의 `Idempotency-Key`가 같은 UUID, 완료 기록 1건.
+- 400 이유: 자동 계산 90분 기록에 120분을 넣으면 서버 메시지(120분·90분 포함)가 그대로 표시되고 표시는 "자동 계산" 유지.
+- 서버 연결 실패: 실제 서버를 멈출 수 없어 `/api/plans` 요청을 네트워크 단에서 끊어 재현했다. 로딩은 실제 응답을 3초 늦춰 재현했다. 빈 상태·저장 실패는 실제 API 응답(할 일 없는 계획, 종료일 < 시작일 400)으로 확인했다.
+
+### 4) 평가 기준별 판정 변화
+| 기준 | 변경 전 | 변경 후 | 근거 |
+|---|---|---|---|
+| C04~C32(29개) | PENDING | 로컬 PASS | 매트릭스에 E2E·API 테스트 이름 기재 |
+| C34, C35, C57 | PENDING | 로컬 PASS | 별도 DB 연결 재조회(계획·할 일·실행 기록·회고), 새로고침·새 브라우저 컨텍스트 복원, XSS 문자열 텍스트 표시 |
+| C82 | 로컬 PASS(STEP 01, 미리보기 화면) | 로컬 PASS(실제 API 화면, CLAUDE.md와 글자 단위 비교) | 배포 PASS는 PENDING |
+| C83 | PENDING(미리보기 근거 화면 일부) | PENDING | 근거 화면은 STEP 06. 미리보기 근거 화면은 삭제 |
+| C33 / C36 | PENDING | PENDING | STEP 07 / STEP 08 |
+| C01, C58~C60, C78~C81 | PENDING | PENDING | 배포·비밀값 다섯 표면 검사·제출 데이터·제출문 |
+
+로컬 PASS 33개, 배포 PASS 0개, FAIL 0개, PENDING 11개.
+
+### 5) 사용자가 직접 해야 할 일 — STEP 02-B 준비 목록
+아래는 STEP 02-B에서 제가 멈추는 지점입니다. 지금 미리 하실 필요는 없고, 02-B 지시 때 순서대로 안내합니다. 모두 무료 플랜 범위이며 결제 수단 등록이 필요한 화면이 나오면 진행하지 말고 알려 주세요.
+
+1. **GitHub 저장소 만들기** — github.com 오른쪽 위 `+` → `New repository`. 이름(예: `t06-pds-loop`), 공개 범위는 **Public**(C01: 소스 URL을 로그인 없이 열어야 함), README·.gitignore·license 추가는 모두 체크 해제. 만든 뒤 저장소 주소를 알려 주시면, 비밀값 검사 후 로컬 커밋을 올리는 명령을 안내합니다(푸시 여부는 그때 확인).
+2. **Vercel 가입·GitHub 연동 승인** — vercel.com → `Sign Up` → **Hobby** → `Continue with GitHub`. GitHub 앱 권한 화면에서 위 저장소만 선택(`Only select repositories`)해 승인.
+3. **Vercel 프로젝트 가져오기** — Vercel 대시보드 `Add New…` → `Project` → 저장소 `Import`. Framework Preset·Build Command 등은 02-B에서 제가 `vercel.json`을 준비한 뒤 확인값을 알려 드립니다(그 전에는 `Deploy`를 누르지 마세요).
+4. **Vercel 환경변수 입력** — Project → `Settings` → `Environment Variables`. 이름 `DATABASE_URL_POOLED`, 값은 **pds-prod의 pooled 연결 문자열**(Neon 콘솔 → pds-prod 프로젝트 → `Connect` → `Connection pooling` 켠 문자열), 환경은 `Production`만 체크. 값은 채팅이나 파일에 붙여 넣지 마세요. `VITE_`로 시작하는 이름은 쓰지 않습니다.
+5. **Node.js 버전** — Project → `Settings` → `Build and Deployment`(또는 `General`) → `Node.js Version` → **24.x** (`package.json`의 `engines`가 `>=24`).
+6. **함수 리전** — Project → `Settings` → `Functions` → `Function Region` → **Singapore (sin1)** (Neon 리전과 같게). Hobby에서 바꿀 수 있는지는 아직 확인하지 못했습니다. 바꿀 수 없으면 기본값으로 두고 알려 주세요.
+7. **운영 DB(pds-prod) 마이그레이션 3개 적용** — `1765152000000_initial-schema`, `1765238400000_execution-logs-manual-flag`, `1765324800000_idempotency-keys`. pds-prod 연결 문자열은 `.env`에 넣지 않는다는 규칙 때문에, 02-B에서 **터미널 세션에만 값을 넣고 실행하는 전용 명령**을 준비해 드립니다. 사용자가 본인 PowerShell 창에서 값을 넣고 실행하며, 저는 값을 보지 않습니다. 마이그레이션 외 쓰기는 하지 않습니다(규칙 2).
+
+제가 02-B에서 할 일(참고): Vercel 함수 진입점(같은 `createApp`), `vercel.json`(`/api/*` → 함수, 나머지 → SPA), `attachDatabasePool` 적용 검토, 배포 미리보기 확인, 배포 PASS 판정 갱신.
+
+### 6) 남은 문제와 위험
+- 대시보드의 시간 추이 차트와 상태 분포 차트는 화면 집계였기 때문에 삭제했다. 같은 정보를 다시 보여 주려면 서버 집계 API를 추가해야 한다(현재 범위 밖).
+- 화면은 대상 계획을 하나 골라 보는 방식이다. 기간별 회고(여러 계획 합산)와 지표별 근거 화면은 STEP 06이다.
+- 할 일 검색어·태그 입력마다 API를 호출한다(입력 지연 처리 없음). 1인 사용 규모에서는 문제없다고 판단했지만, Vercel 함수 호출 수가 늘어난다.
+- 완료 버튼 더블클릭은 처리 중 버튼 비활성화로 두 번째 요청이 서버에 가지 않을 수 있다. 서버의 중복 방지는 API 테스트(같은 키·다른 키 동시 요청)로 따로 확인했다.
+- 서버 연결 실패 E2E는 네트워크 단 차단으로 재현한 것이며, 실제 Neon 장애나 Vercel 함수 오류(5xx) 화면은 확인하지 않았다.
+- E2E 정리는 테스트가 끝까지 실행되어야 동작한다. 실행 중 강제 종료하면 pds-test에 "E2E "로 시작하는 계획이 남을 수 있다(이번에 남은 4개는 지웠다).
+- `docs/STEP01_QA.md`는 STEP 01 당시 기록이라 상태 선택기 설명이 그대로 있다(역사 기록이라 고치지 않음).
+
+### 7) 확인하지 못한 것
+- 배포 환경(Vercel + pds-prod)에서의 화면·API 동작. 배포 PASS는 하나도 없다.
+- C58 비밀값 다섯 표면 중 배포 파일·네트워크 응답·콘솔·Git 이력 전체 검사(이번에는 번들 문자열 검사와 커밋 전 스테이징 검사만).
+- 함수 리전·Node 버전을 Vercel Hobby에서 바꿀 수 있는지.
+- 실제 사용자 데이터로 본 화면(C78~C81). 저는 사용자 데이터를 만들지 않는다(규칙 4).
+
+커밋 전 점검(02-2c): 스테이징 34개 항목(추가·수정 29개 파일 약 1.14MB, 삭제 5개), 10MB 미만. 가장 큰 것은 화면 스크린샷 6개(약 0.9MB). node_modules·dist·playwright-report·test-results·test-logs·e2e-artifacts·`.env` 미포함. 스테이징 파일의 연결 문자열·Neon 비밀번호·토큰·개인키·`VITE_` 변수 패턴 0건(값 미출력).

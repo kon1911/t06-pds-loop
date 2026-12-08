@@ -4,20 +4,22 @@
 T06 Plan-Do-See 다이어리 1은 같은 날짜의 계획과 실제 행동을 비교하고, 회고에서 정한 개선점을 다음 계획에 반영하는 서비스다.
 
 ## 현재 단계
-- STEP 01: Overview, Plan, Do, See, Export 화면을 구현했다. 화면은 아직 메모리 미리보기 데이터로만 동작하며 새로고침하면 초기화된다.
-- STEP 02-1: DB 계약을 확정하고 pds-dev·pds-test에 초기 마이그레이션을 적용했다. API와 화면 연결은 STEP 02-2에서 한다.
+- STEP 01: Overview, Plan, Do, See, Export 화면 골격(미리보기 데이터)을 만들었다.
+- STEP 02-1: DB 계약을 확정하고 pds-dev·pds-test에 마이그레이션을 적용했다.
+- STEP 02-2: Express API(계획·할 일·완료 멱등·실행 기록·회고·회고 집계)를 만들고, 모든 화면을 실제 API로 전환했다. 미리보기 데이터와 화면 집계는 삭제했다. 배포는 STEP 02-B, 내보내기는 STEP 08이다.
 - 현재 실제 사용자 데이터는 수집하지 않는다.
 
 ## 로컬 실행 및 검증
 
 ```powershell
 pnpm install --frozen-lockfile
-pnpm run dev
+pnpm run dev:api           # API 서버(pds-dev, 127.0.0.1:3000)
+pnpm run dev               # 화면(Vite). /api는 위 API 서버로 프록시
 pnpm run typecheck
-pnpm run build
+pnpm run build             # vite build + 번들 검사(미리보기·개발 빌드·비밀값 문자열 없음)
 pnpm test
 pnpm exec playwright install chromium
-pnpm run test:e2e
+pnpm run test:e2e          # API 서버(pds-test) + Vite를 띄워 실제 API로 E2E. 데이터는 테스트가 만들고 지운다
 ```
 
 DB 관련 명령(`.env` 필요):

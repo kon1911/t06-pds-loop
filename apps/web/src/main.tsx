@@ -7,7 +7,6 @@ import {
   ChartNoAxesCombined,
   ChevronRight,
   Compass,
-  FlaskConical,
   Grid2X2,
   Info,
   Layers2,
@@ -15,16 +14,28 @@ import {
   Menu,
   Moon,
   Plus,
-  RefreshCw,
   Sun,
   X,
 } from "lucide-react";
-import { previewRepository } from "./preview";
-import { type Data, type Scenario } from "./model";
+import { api, type Plan } from "./api";
 import { Overview } from "./Overview";
-import { ExportPage, Plans, See, Tasks } from "./Pages";
-import { Editor, type EditorState } from "./Editor";
+import { PlanForm, Plans } from "./Plans";
+import { Tasks } from "./Tasks";
+import { See } from "./See";
+import { Loaded, useLoad } from "./ui";
 import "./style.css";
+
+/** 첫 화면 안내 문구. CLAUDE.md의 문구와 글자 단위로 같아야 한다(E2E에서 비교). */
+export const NOTICE = "지금은 로그인이 없어 링크를 아는 사람은 누구나 볼 수 있습니다. 남이 봐도 괜찮은 내용만 넣으세요";
+
+/** 화면들이 함께 쓰는 값. 계획 목록은 서버에서 한 번 불러와 공유한다. */
+export type Shared = {
+  plans: Plan[];
+  plan: Plan | null;
+  selectPlan: (id: string) => void;
+  reloadPlans: () => void;
+  notify: (message: string) => void;
+};
 const pages = [
   { id: "overview", en: "Overview", ko: "대시보드", icon: Grid2X2 },
   { id: "plan", en: "Plan", ko: "계획 관리", icon: BookOpen },
@@ -45,20 +56,17 @@ function App() {
         return false;
       }
     }),
-    [mode, S] = useState<Scenario>("sample"),
-    [attempt, R] = useState(0),
-    [data, B] = useState<Data | null>(null),
-    [failed, F] = useState(false),
-    [view, V] = useState<EditorState | null>(null),
+    [planId, setPlanId] = useState<string | null>(null),
+    [creating, setCreating] = useState(false),
     [toast, T] = useState("");
-  const repo = useRef(previewRepository("sample")),
-    menuButton = useRef<HTMLButtonElement>(null),
+  const plans = useLoad(() => api.listPlans("all"), []);
+  const menuButton = useRef<HTMLButtonElement>(null),
     drawer = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     function sync() {
       P(current());
       M(false);
-      V(null);
+      setCreating(false);
       window.scrollTo(0, 0);
     }
     window.addEventListener("hashchange", sync);
@@ -74,25 +82,6 @@ function App() {
     } catch {}
   }, [dark]);
   useEffect(() => {
-    let active = true;
-    repo.current = previewRepository(mode);
-    B(null);
-    F(false);
-    V(null);
-    T("");
-    repo.current
-      .read()
-      .then((d) => {
-        if (active) B(d);
-      })
-      .catch(() => {
-        if (active) F(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, [mode, attempt]);
-  useEffect(() => {
     if (toast) {
       const timer = setTimeout(() => T(""), 4000);
       return () => clearTimeout(timer);
@@ -106,16 +95,16 @@ function App() {
     location.hash = id;
     M(false);
   }
-  async function save(next: Data) {
-    try {
-      await repo.current.save(next);
-      B(next);
-      T("미리보기에 반영했습니다.");
-      return true;
-    } catch {
-      return false;
-    }
-  }
+  const list = plans.state === "ready" ? plans.data : [];
+  const plan =
+    list.find((p) => p.id === planId) ?? list.find((p) => p.status === "active") ?? list[0] ?? null;
+  const shared = (all: Plan[]): Shared => ({
+    plans: all,
+    plan,
+    selectPlan: setPlanId,
+    reloadPlans: plans.reload,
+    notify: T,
+  });
   function side() {
     return (
       <>
@@ -149,8 +138,8 @@ function App() {
             <i className={"switch " + (dark ? "on" : "")} />
           </button>
           <div>
-            <span className="previewdot" />
-            미리보기 워크스페이스
+            <span className="statusdot" />
+            서버 저장 · 로그인 없음
           </div>
         </div>
       </>
@@ -212,12 +201,13 @@ function App() {
                 month: "long",
                 day: "numeric",
                 weekday: "short",
+                timeZone: "Asia/Seoul",
               }).format(new Date())}
             </span>
             <button
               className="primary"
-              disabled={!data}
-              onClick={() => V({ kind: "plan" })}
+              disabled={plans.state !== "ready"}
+              onClick={() => setCreating(true)}
             >
               <Plus size={16} /> 빠른 계획 등록
             </button>
@@ -232,96 +222,45 @@ function App() {
               </small>
               <h1>{page.ko}</h1>
             </div>
-            <label className="preview">
-              <FlaskConical size={14} />
-              <select
-                aria-label="미리보기 상태"
-                value={mode}
-                onChange={(e) => S(e.target.value as Scenario)}
-              >
-                {Object.entries({
-                  sample: "미리보기 데이터",
-                  empty: "미리보기 · 빈 상태",
-                  loading: "미리보기 · 로딩",
-                  offline: "미리보기 · 연결 실패",
-                  saveError: "미리보기 · 저장 실패",
-                }).map(([v, l]) => (
-                  <option key={v} value={v}>
-                    {l}
-                  </option>
-                ))}
-              </select>
-            </label>
           </div>
           <div className="notice">
             <Info size={17} />
-            <span>
-              지금은 로그인이 없어 링크를 아는 사람은 누구나 볼 수 있습니다.
-              남이 봐도 괜찮은 내용만 넣으세요
-            </span>
+            <span data-testid="notice">{NOTICE}</span>
           </div>
-          {failed ? (
-            <section className="card empty" role="alert">
-              <h3>서버 연결 실패 미리보기</h3>
-              <p>데이터를 불러올 수 없습니다.</p>
-              <button
-                className="secondary"
-                onClick={() => {
-                  S("sample");
-                  R((a) => a + 1);
-                }}
-              >
-                <RefreshCw size={14} /> 미리보기 다시 연결
-              </button>
-            </section>
-          ) : !data ? (
-            <p role="status" className="card empty">
-              미리보기 데이터를 불러오는 중…
-            </p>
-          ) : (
-            <div className="content" key={page.id}>
-              {page.id === "overview" ? (
-                <Overview
-                  data={data}
-                  go={go}
-                  openPlan={(id) =>
-                    V({
-                      kind: "detail",
-                      plan: data.plans.find((p) => p.id === id),
-                    })
-                  }
-                />
-              ) : page.id === "plan" ? (
-                <Plans
-                  data={data}
-                  open={(plan) => V({ kind: "detail", plan })}
-                  add={() => V({ kind: "plan" })}
-                />
-              ) : page.id === "do" ? (
-                <Tasks
-                  data={data}
-                  edit={(task) => V({ kind: "task", task })}
-                  add={() => V({ kind: "task" })}
-                />
-              ) : page.id === "see" ? (
-                <See data={data} />
-              ) : (
-                <ExportPage data={data} />
-              )}
-            </div>
-          )}
+          <Loaded load={plans}>
+            {(all) => (
+              <div className="content" key={page.id}>
+                {page.id === "overview" ? (
+                  <Overview {...shared(all)} go={go} />
+                ) : page.id === "plan" ? (
+                  <Plans {...shared(all)} />
+                ) : page.id === "do" ? (
+                  <Tasks {...shared(all)} />
+                ) : page.id === "see" ? (
+                  <See {...shared(all)} />
+                ) : (
+                  <section className="card">
+                    <small>DATA EXPORT</small>
+                    <h3>데이터 내보내기</h3>
+                    <p>파일 하나로 내보내는 기능은 아직 준비 중입니다.</p>
+                  </section>
+                )}
+              </div>
+            )}
+          </Loaded>
         </main>
       </div>
-      {view && data && (
-        <Editor
-          key={view.kind}
-          view={view}
-          data={data}
-          change={V}
-          close={() => V(null)}
-          save={save}
+      {creating && (
+        <PlanForm
+          close={() => setCreating(false)}
+          saved={(p) => {
+            setCreating(false);
+            setPlanId(p.id);
+            plans.reload();
+            T("계획을 저장했습니다.");
+          }}
         />
-      )}{" "}
+      )}
       {toast && (
         <div className="toast" role="status">
           {toast}

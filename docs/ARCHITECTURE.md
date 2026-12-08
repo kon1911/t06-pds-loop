@@ -62,6 +62,17 @@ routes (요청 검증, 응답 형식) → services (규칙·트랜잭션·집계
   3. 마이그레이션으로 `users` 테이블과 `plans.owner_id`를 추가한다. 하위 테이블(tasks 등)은 plan을 거쳐 소유자를 판정한다. 기존 T06 데이터의 소유자 지정은 별도 데이터 이전으로 처리한다.
 - T06에서는 링크를 아는 누구나 같은 데이터를 본다. 그래서 첫 화면에 공개 안내 문구를 둔다.
 
+## 화면(apps/web) 구조 (STEP 02-2c)
+- 화면은 `apps/web/src/api.ts`의 API 클라이언트로만 데이터를 받는다. **화면에서 집계를 계산하지 않는다**: 회고·대시보드의 숫자는 `review-summary` 응답, 할 일의 실제 시간 합계는 할 일 목록 응답(`actualMinutesTotal`)을 그대로 표시한다. STEP 01의 미리보기 저장소(`preview.ts`)·상태 선택기·화면 집계(`model.ts`의 `summarize`)는 삭제했다.
+- 검색·필터·정렬은 서버 쿼리(`q`, `status`, `priority`, `tag`, `sort`, `dir`)로 처리하고 화면은 받은 순서대로 보여 준다.
+- 불러오기 상태는 `ui.tsx`의 `useLoad`/`Loaded`로 통일한다: 로딩 → 내용 또는 오류(다시 시도 버튼). 저장 실패는 대화상자 안에 서버가 준 이유를 그대로 보여 주고 입력값을 유지한다.
+- 완료 버튼은 누를 때마다 `crypto.randomUUID()`로 `Idempotency-Key`를 만들고, 네트워크 오류·5xx로 실패하면 그 키를 보관해 다시 누를 때 같은 키를 보낸다. 처리 중에는 버튼을 비활성화한다.
+- 시각은 `time.ts`에서 서울(UTC+9 고정, 일광 절약 시간 없음) 입력값 ↔ UTC ISO로 바꾼다. 브라우저 시간대와 관계없다(E2E를 America/Los_Angeles 시간대로 실행해 확인).
+- 실행 기록의 실제 시간 칸: 비우면 자동 계산, 값을 넣으면 같은 값이어도 "직접 입력"으로 보낸다. 자동 계산 기록을 수정할 때는 칸을 비워 두고 현재 값은 안내 문구로만 보여 준다. 기록마다 "자동 계산"/"직접 입력" 표시와, 직접 입력 기록에는 "자동 계산으로 되돌리기" 버튼이 있다.
+- 사용자 입력은 모두 JSX 텍스트로만 렌더링한다(`innerHTML`·`dangerouslySetInnerHTML` 없음).
+- `pnpm run build`는 `vite build` 뒤 `scripts/check-bundle.ts`로 번들에 미리보기·상태 선택기·화면 집계 문자열, React 개발 빌드(`jsxDEV`), 비밀값 이름·연결 문자열이 없는지, 안내 문구가 있는지 검사한다. 하나라도 걸리면 빌드가 실패한다.
+- E2E(`pnpm run test:e2e`)는 API 서버를 `PDS_DB_TARGET=test`(pds-test pooled, 개발 DB와 같은 호스트면 시작 거부)로, Vite를 그 API로 프록시하도록 띄운다. 각 테스트가 만든 계획과 하위 데이터만 끝나면 지운다(`tests/e2e/fixtures.ts`).
+
 ## 데이터 모델 요약
 | 테이블 | 역할 | 주요 규칙 |
 |---|---|---|

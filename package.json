@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "typecheck": "tsc --noEmit",
-    "build": "vite build",
+    "build": "vite build && node scripts/check-bundle.ts",
     "test": "vitest run tests/unit",
     "test:e2e": "playwright test",
     "test:db": "node --env-file-if-exists=.env scripts/test-db.ts",

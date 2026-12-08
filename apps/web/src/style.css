@@ -78,7 +78,6 @@ span svg,
 }
 button,
 .date,
-.preview,
 .cardhead,
 .sectionhead,
 .row,
@@ -220,7 +219,7 @@ nav a[aria-current] svg {
 .switch.on:after {
   margin-left: auto;
 }
-.previewdot,
+.statusdot,
 .live {
   width: 7px;
   height: 7px;
@@ -317,22 +316,7 @@ h1 {
   letter-spacing: -1.7px;
   margin: 4px 0 0;
 }
-.preview {
-  gap: 3px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 20px;
-  color: var(--muted);
-  padding: 4px 9px;
-}
-.preview select {
-  border: 0;
-  background: transparent;
-  width: auto;
-  padding: 2px;
-  font-size: 11px;
-  color: inherit;
-}
+
 .notice {
   display: flex;
   gap: 9px;
@@ -1143,4 +1127,65 @@ button.metric {
 }
 .sectionhead .filters {
   margin: 0;
+}
+
+/* STEP 02-2c: 서버 API 화면 */
+.tasklist,
+.loglist,
+.reviewlist,
+.versions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.versions li {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+li.taskrow {
+  display: flex;
+  align-items: center;
+}
+.taskopen {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  text-align: left;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+.logitem,
+.reviewitem {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.logitem small,
+.reviewitem small {
+  color: var(--muted);
+}
+.logitem .actions,
+.reviewitem .linkbtn {
+  justify-content: flex-start;
+  align-self: flex-start;
+}
+.logform {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.hint {
+  color: var(--muted);
+  font-size: 12px;
+}
+.saveerror {
+  color: #c2414b;
+  font-weight: 600;
+}
+.filters input[aria-label="태그 필터"] {
+  max-width: 120px;
 }
