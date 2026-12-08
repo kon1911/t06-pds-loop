@@ -87,3 +87,81 @@
 - `.env`에 `NODE_ENV=` 줄이 1개 있다는 것만 확인했다(다른 값은 출력하지 않음). 이 줄이 원인이라는 판단은 위 비교 실험과 `envDir: false` 적용 후 정상화로 추론한 것이다.
 
 커밋 전 점검(02-2a): 스테이징 33개 파일, 약 225KB(10MB 미만). node_modules·dist·playwright-report·test-results·e2e-artifacts·`.env` 미포함(`.env.example`만 포함). 스테이징 파일의 연결 문자열·Neon 비밀번호·토큰·개인키·`VITE_` 변수 패턴 0건(값 미출력).
+
+---
+
+## 02-2b 회고 API · 회고 집계 (2026-12-08)
+
+### 1) 요약
+- 회고 API(목록·상세·생성·수정)와 `GET /api/plans/:id/review-summary`(C28~C32 서버 SQL 집계)를 만들었다. 집계 범위는 사용자 결정대로 **계획의 할 일 전체이고 기간으로 거르지 않으며, `from`·`to`를 보내면 400**이다.
+- 집계 함수는 계획 ID 목록을 받고, 항목별 WHERE 조건을 한 곳(`METRIC_WHERE`)에 두어 집계와 근거 목록이 같은 조건을 쓴다(STEP 06 재사용 구조). C30의 오늘은 주입 가능한 현재 시각으로 계산한 서울 날짜다.
+- `pnpm run test:db` 76/76(새 회고 테스트 11개). 중간에 간헐 실패 2종(시간 초과·원인 미확인 1건)이 있었고, 사용자 지시대로 시간 제한 30초, 정리 코드를 자기 데이터만 지우도록 변경, 실행 출력 파일 저장을 적용했다.
+
+### 2) 변경 파일 목록
+| 파일 | 변경 내용 |
+|---|---|
+| `apps/api/src/repositories/reviews.ts` (신규) | 회고 SQL(목록·조회·생성·수정) |
+| `apps/api/src/repositories/reviewSummary.ts` (신규) | 항목별 WHERE 조건 `METRIC_WHERE`(planned·completed·late·blocked), 매개변수 CTE, `summarize()`(집계), `evidence()`(근거 목록) |
+| `apps/api/src/services/reviews.ts` (신규) | 회고 규칙(기간 검사, 계획 존재 확인), `seoulToday(now)`, `summarizePlans(db, planIds, now)`, `planSummary()` |
+| `apps/api/src/routes/reviews.ts` (신규) | `GET`·`POST /plans/:planId/reviews`, `GET`·`PATCH /reviews/:id`, `GET /plans/:id/review-summary`(쿼리 매개변수 거부) |
+| `apps/api/src/app.ts` | 회고 라우터 연결 |
+| `tests/api/reviews.test.ts` (신규) | 회고 API·집계 통합 테스트 11개 |
+| `tests/helpers/testDb.ts` | `resetData`(테이블 전체 TRUNCATE) → `deleteOwnData(pool, planIds)`(지정한 계획과 하위 데이터만 삭제) |
+| `tests/helpers/api.ts` | 앱을 바깥에서 감싸 `POST /api/plans` 201 응답의 계획 ID를 기록하고, 각 테스트 뒤·파일 끝에 그 데이터만 지운다(앱 코드는 바꾸지 않음) |
+| `tests/api/plans.test.ts` | 전체 목록 개수에 의존하던 단언 2곳을 "이 테스트의 계획 포함 여부"와 "실패한 생성 전후 개수 동일"로 변경 |
+| `scripts/test-db.ts` (신규) | `test:db` 실행기: 파일 순차, 시간 제한 30초, 출력 전체를 `test-logs/db/test-db-<UTC 시각>.log`에 저장(Git 제외 폴더, `.gitignore`에 `test-logs/` 추가). 재시도 없음 |
+| `package.json` | `test:db` → `node --env-file-if-exists=.env scripts/test-db.ts` |
+| `contracts/pds-schema-v2.json` | `revision`, `aggregates`에 `scopeDecision`·`planApi`·`periodReview`·`today`·`evidence` 추가, `late` 문구를 주입된 오늘 기준으로 수정 |
+| `docs/ARCHITECTURE.md` | API 목록에 회고 3줄, 데이터 규칙에 집계 범위 결정·기간별 회고·오늘·근거 목록 |
+| `README.md` | `test:db` 설명 갱신 |
+| `.gitignore` | `test-logs/` 추가 |
+| `.env` (Git 제외) | 사용자 허락에 따라 `NODE_ENV=development` 줄만 삭제(13줄 → 12줄, 값 미출력) |
+| `docs/reports/STEP02_2_API.md` | 이 절 |
+
+### 3) 실행한 명령과 테스트 결과
+| 명령 | 결과 |
+|---|---|
+| `pnpm run typecheck` | 오류 0 |
+| `tests/api/reviews.test.ts` 1회차 | 10/11. 실패: 근거 목록 테스트 — `bind message supplies 2 parameters, but prepared statement "" requires 1`. 오늘을 쓰지 않는 조건의 근거 조회에 매개변수 2개를 넘긴 **제 코드 실수**. 매개변수를 CTE(`WITH p AS (SELECT $1::uuid[], $2::date)`)로 한 번 받아 모든 조건이 참조하게 고친 뒤 11/11 |
+| `pnpm run test:db`(시간 제한 5초) | 76개 중 1건 실패가 2회: ①「정렬 기준·방향대로 정렬되고…」 5406ms(메시지 미보존) ②「상태·우선순위·태그·마감 기간 필터와 조합」 `TestTimeoutError: Test timed out in 5000ms`. 해당 테스트 단독 6회는 모두 통과 |
+| `pnpm run test:db`(시간 제한 30초, 사용자 승인) | 15회 중 1회 실패: 「예전 키를 다시 보내면 첫 응답만 돌려주고 상태는 바뀌지 않는다」(오류 원문 미보존). 그 뒤 12회 연속 76/76. completion 파일 단독 8회 통과 |
+| 정리 코드 변경 후 `pnpm run test:db` | 76/76, 출력 `test-results/db/test-db-2026-12-08T12-33-07-673Z.log` 저장 확인. ※ 처음에는 `test-results/db/`에 저장했는데, Playwright(E2E)가 실행할 때 `test-results/`를 비워 이 로그가 지워졌다. 그래서 저장 폴더를 `test-logs/db/`로 옮겼다. |
+| 실행 후 pds-test 행 수 조회(SELECT만) | plans·plan_versions·tasks·execution_logs·completion_records·idempotency_keys·reviews 모두 0행 → 각 파일이 자기 데이터를 남기지 않음 |
+| 정리 코드 변경 후 추가 3회 | 3회 모두 76/76(실행 로그 3개 저장. 그중 2개는 폴더 이동 전 `test-results/db/`에 저장되어 1개가 E2E 실행 때 지워짐, 3회차는 `test-logs/db/test-db-2026-12-08T12-40-35-370Z.log`) |
+
+회고 테스트(이름 그대로): 생성·조회·목록·수정: 값과 날짜 문자열이 그대로 저장되고 빈 문자열은 null이다 / 잘못된 입력은 400, 없는 계획·회고는 404이고 내부 정보가 없다 / 할 일이 없으면 모든 값이 0이다 / 삭제한 할 일과 다른 계획의 할 일·실행 기록은 빠지고, 계획 자체의 예상 시간은 쓰지 않는다 / 완료 수는 현재 상태 기준: 완료 취소하면 바로 빠지고 다시 완료하면 1건으로 센다 / 막힘은 할 일 단위로 한 번만 센다(사유 2건이어도 1) / C32: 실행 기록이 없는 할 일은 실제 0, 차이 = 실제 − 예상(음수 가능), 예상 미입력은 0으로 더한다 / C30 지연: 서울 기준 오늘보다 마감이 앞선 미완료만 센다(서울 자정 경계, 오늘 마감·완료 제외) / from·to 등 쿼리 매개변수를 보내면 무시하지 않고 400, 없는 계획은 404 / 항목별 근거 목록은 같은 WHERE 조건으로 만들어 목록 길이가 집계 값과 같다 / 계획 여러 개의 ID를 넘기면 할 일 전체를 합쳐 같은 규칙으로 집계한다
+
+서울 자정 경계 테스트: 시각을 `2026-12-08T14:59:59Z`(서울 12-08 23:59:59)로 주입하면 오늘 = 2026-12-08이고 12-07 마감만 지연(1), `2026-12-08T15:00:00Z`(서울 12-09 00:00:00, UTC 날짜는 아직 12-08)로 주입하면 오늘 = 2026-12-09이고 12-08 마감도 지연(2). 그 할 일을 완료하면 지연 1, 완료 2로 중복 없음.
+
+### 4) 평가 기준별 판정 변화
+매트릭스는 02-2c에서 화면까지 연결한 뒤 테스트 이름과 함께 반영한다(02-2a와 같음). API 수준에서 확인한 범위:
+
+| 기준 | API 수준에서 확인한 것 | 매트릭스 판정 |
+|---|---|---|
+| C28 | 삭제된 할 일·다른 계획 제외, 빈 계획 0 | PENDING(02-2c에서 로컬 PASS 후보) |
+| C29 | 완료 취소 즉시 반영, 재완료 1건 | PENDING(위와 같음) |
+| C30 | 서울 자정 전후, 오늘 마감 제외, 완료 제외, 마감일 없음 제외 | PENDING(위와 같음) |
+| C31 | 한 할 일에 사유 2건 → 1, 사유 없는 기록 제외, 삭제된 할 일 제외 | PENDING(위와 같음) |
+| C32 | 실행 기록 없음 → 실제 0·차이 음수, 예상 미입력 0, 0분 기록, 여러 기록 합계, 계획 자체 예상 시간 미사용, 빈 계획 0 | PENDING(위와 같음) |
+
+### 5) 사용자가 직접 해야 할 일
+- 없음. `.env`의 `NODE_ENV=development` 줄은 허락받아 삭제했다.
+
+### 6) 남은 문제와 위험
+- **DB·API 테스트 간헐 실패(원인 미확인)**: 76개 중 1건이 가끔 실패했다(위 3번). 사용자 가설 "테스트 파일이 병렬로 실행되며 한 파일의 정리가 다른 파일의 데이터를 지운다"를 확인한 결과:
+  - 병렬 실행: **해당 없음.** `test:db`는 이미 `--no-file-parallelism`(파일 순차)이었고 별도 vitest 설정 파일이 없다. 한 파일 안의 테스트도 기본값(순차)이다.
+  - 정리 범위: **해당.** `useApi`를 쓰는 4개 파일(plans·tasks·completion·reviews)이 테스트마다 7개 테이블을 모두 TRUNCATE했다. 다만 파일이 순차 실행이라 이 정리가 다른 파일의 실행 중 데이터를 지울 수는 없었으므로, 이번 실패의 원인으로 보기는 어렵다.
+  - 조치(지시대로): 파일 순차 실행을 유지하고, 정리 코드를 자기가 만든 계획과 하위 데이터만 지우도록 바꿨다. 실행 후 테이블이 모두 0행임을 확인했다.
+  - 결론: **원인 미확인.** 실패 2건은 `TestTimeoutError`(5초)와 5406ms였고, 30초에서의 1건은 오류 원문을 남기지 못했다. Neon(싱가포르) 왕복 지연이나 일시적 연결 문제를 의심하지만 확인하지 못했다. 이후 실패가 나면 `test-logs/db/`의 로그 원문으로 확인한다.
+  - 시간 제한은 30초에서 더 늘리지 않았고, 재시도는 넣지 않았다.
+- 정리가 테스트 실패·중단으로 실행되지 못하면 그 데이터가 pds-test에 남는다. 테이블 전체를 지우지 않으므로 다음 실행이 자동으로 치우지도 않는다. 전체 목록 개수에 의존하던 단언은 고쳐 두었다.
+- `ALTER TABLE plan_versions DISABLE TRIGGER`는 정리 트랜잭션 동안 테이블 잠금을 잡는다. 파일 순차 실행이라 지금은 문제없지만, 나중에 파일 병렬 실행을 켜면 정리 방식을 다시 봐야 한다.
+- 회고 수정에는 버전 관리·충돌 검사(409)가 없다. 과제 기준에 요구가 없어 넣지 않았다.
+- 근거 목록 `evidence()`는 repository 함수와 테스트만 있고 API·화면은 STEP 06이다.
+
+### 7) 확인하지 못한 것
+- 간헐 실패의 실제 원인(위 6번).
+- 30초 제한에서 실패한 1건의 오류 원문(당시 출력 미보존).
+- 회고 API는 화면과 연결하지 않았다(02-2c).
+
+커밋 전 점검(02-2b): 스테이징 16개 파일, 약 95KB(10MB 미만). node_modules·dist·playwright-report·test-results·test-logs·e2e-artifacts·`.env` 미포함. 스테이징 파일의 연결 문자열·Neon 비밀번호·토큰·개인키·`VITE_` 변수 패턴 0건(값 미출력). 이 커밋 시점에 이미 시작한 02-2c 화면 작업 파일(`apps/web/src/` 일부)은 스테이징하지 않고 제외했다.

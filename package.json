@@ -12,7 +12,7 @@
     "build": "vite build",
     "test": "vitest run tests/unit",
     "test:e2e": "playwright test",
-    "test:db": "node --env-file-if-exists=.env node_modules/vitest/vitest.mjs run tests/db tests/api --no-file-parallelism",
+    "test:db": "node --env-file-if-exists=.env scripts/test-db.ts",
     "db:check": "node --env-file-if-exists=.env scripts/db-check.ts",
     "db:migrate:dev": "node --env-file-if-exists=.env scripts/migrate.ts dev up",
     "db:migrate:test": "node --env-file-if-exists=.env scripts/migrate.ts test up",

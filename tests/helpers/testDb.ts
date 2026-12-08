@@ -39,19 +39,29 @@ export const migrate = (direction: "up" | "down") =>
   });
 
 /**
- * pds-test의 앱 데이터를 모두 지운다(테스트 사이 격리용). plan_versions의 추가 전용 트리거는
- * 같은 트랜잭션 안에서만 잠시 끄고 다시 켠다. pds-test가 아니면 실행하지 않는다.
+ * 테스트 파일이 만든 계획과 그 하위 데이터(할 일·실행 기록·완료 기록·멱등성 키·회고·계획 버전)만 지운다.
+ * 테이블 전체를 지우지 않으므로 다른 테스트 파일의 데이터에 영향을 주지 않는다.
+ * plan_versions의 추가 전용 트리거는 같은 트랜잭션 안에서만 잠시 끄고 다시 켠다. pds-test가 아니면 실행하지 않는다.
  */
-export async function resetData(pool: { connect(): Promise<{ query(sql: string): Promise<unknown>; release(): void }> }) {
+type PoolLike = { connect(): Promise<{ query(sql: string, params?: unknown[]): Promise<unknown>; release(): void }> };
+export async function deleteOwnData(pool: PoolLike, planIds: string[]) {
   assertTestDatabase();
+  if (planIds.length === 0) return;
   const client = await pool.connect();
+  const tasksOf = "SELECT id FROM tasks WHERE plan_id = ANY($1::uuid[])";
   try {
     await client.query("BEGIN");
+    await client.query("UPDATE plans SET source_review_id = NULL WHERE id = ANY($1::uuid[])", [planIds]);
+    await client.query("UPDATE reviews SET applied_plan_id = NULL WHERE applied_plan_id = ANY($1::uuid[])", [planIds]);
+    await client.query(`DELETE FROM idempotency_keys WHERE task_id IN (${tasksOf})`, [planIds]);
+    await client.query(`DELETE FROM completion_records WHERE task_id IN (${tasksOf})`, [planIds]);
+    await client.query(`DELETE FROM execution_logs WHERE task_id IN (${tasksOf})`, [planIds]);
+    await client.query("DELETE FROM tasks WHERE plan_id = ANY($1::uuid[])", [planIds]);
+    await client.query("DELETE FROM reviews WHERE plan_id = ANY($1::uuid[])", [planIds]);
     await client.query("ALTER TABLE plan_versions DISABLE TRIGGER USER");
-    await client.query(
-      "TRUNCATE idempotency_keys, completion_records, execution_logs, reviews, tasks, plan_versions, plans CASCADE",
-    );
+    await client.query("DELETE FROM plan_versions WHERE plan_id = ANY($1::uuid[])", [planIds]);
     await client.query("ALTER TABLE plan_versions ENABLE TRIGGER USER");
+    await client.query("DELETE FROM plans WHERE id = ANY($1::uuid[])", [planIds]);
     await client.query("COMMIT");
   } catch (e) {
     await client.query("ROLLBACK");

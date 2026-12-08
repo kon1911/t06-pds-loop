@@ -30,7 +30,7 @@ STEP 02-B에서 확인할 것:
 - 오류 형식: 모든 오류는 `{ "error": { "code", "message", "details"? } }`. 400(입력 검증 `invalid_request`, `invalid_json` 등), 404, 409(`version_conflict`), 413, 422(`idempotency_key_reused`), 500(`internal`). 응답에 스택·파일 경로·SQL·제약 이름을 넣지 않고, 500 로그에는 오류 이름만 남긴다.
 - `GET /api/health`: `{ status, db }`만 돌려준다(DB 정상 200, 실패 503). 버전·호스트·환경 정보는 넣지 않는다.
 
-## API 목록(STEP 02-2a 기준)
+## API 목록(STEP 02-2b 기준)
 | 메서드·경로 | 설명 |
 |---|---|
 | `GET /api/plans?status=active·archived·all` | 계획 목록(기본 active) |
@@ -44,6 +44,9 @@ STEP 02-B에서 확인할 것:
 | `POST /api/tasks/:id/complete` · `/uncomplete` | `Idempotency-Key` 헤더 필수(8~200자, 영숫자·`_`·`-`). 같은 키 재전송은 첫 응답을 그대로 돌려주고 `Idempotent-Replayed: true`. 다른 할 일·동작에 쓴 키는 422 |
 | `GET` · `POST /api/tasks/:taskId/execution-logs` | 실행 기록 목록 · 생성 |
 | `PATCH /api/execution-logs/:id` · `POST /api/execution-logs/:id/revert-auto` | 수정(실제 시간을 보내면 항상 직접 입력) · 자동 계산으로 되돌리기 |
+| `GET` · `POST /api/plans/:planId/reviews` | 회고 목록(기간 시작일 내림차순) · 생성(02-2b). 개선점의 다음 계획 반영(`appliedPlanId`)은 STEP 07 |
+| `GET` · `PATCH /api/reviews/:id` | 회고 상세 · 수정 |
+| `GET /api/plans/:id/review-summary` | 회고 집계(C28~C32, 02-2b). 쿼리 매개변수 없음(보내면 400). 응답: `planIds`, `today`, `taskCount`, `completedCount`, `lateCount`, `blockedCount`, `expectedMinutes`, `actualMinutes`, `differenceMinutes` |
 
 멱등 처리: 할 일 행을 `SELECT ... FOR UPDATE`로 잠근 뒤 `idempotency_keys`에서 키를 찾는다. 처음 보는 키면 상태를 바꾸고(완료는 `completion_records`에 새 버전 추가, 취소는 `cancelled_at` 기록) 응답 본문을 키와 함께 저장한다. 같은 할 일에 대한 요청이 잠금으로 직렬화되므로 다른 키 여러 개가 동시에 와도 완료 기록은 1건이다.
 
@@ -75,7 +78,11 @@ routes (요청 검증, 응답 형식) → services (규칙·트랜잭션·집계
 ## 데이터 규칙
 - 날짜(DATE)는 `'YYYY-MM-DD'` 문자열로 주고받는다. 시각은 timestamptz(UTC)로 저장하고 API는 UTC ISO 8601(`Z`)로 응답한다. 화면이 Asia/Seoul로 바꿔 표시한다.
 - 시간 단위는 분(정수, ≥ 0)이다. 할 일 예상 시간의 NULL은 "미입력"으로 표시하되 집계에서는 0으로 더한다.
-- 회고 집계(C28~C32)는 서버 집계 서비스 한 곳에서만 계산한다. 합계는 `COALESCE(SUM(...), 0)`으로 0을 보장하고, 지연 판정의 오늘은 `(now() AT TIME ZONE 'Asia/Seoul')::date`다. 문장 정의는 DB 계약의 `aggregates`에 있다.
+- 회고 집계(C28~C32)는 서버 한 곳(`apps/api/src/repositories/reviewSummary.ts` + `services/reviews.ts`)에서만 계산한다. 합계는 `COALESCE(SUM(...), 0)`으로 0을 보장한다. 문장 정의는 DB 계약의 `aggregates`에 있다.
+  - **범위(사용자 결정 2026-12-08)**: 기간으로 할 일을 거르지 않는다. `GET /api/plans/:id/review-summary`는 해당 계획의 삭제되지 않은 할 일 전체를 집계하고, `from`·`to`를 보내면 400이다. 마감일 없는 할 일이 빠지면 C28과 어긋나기 때문이다.
+  - **기간별 회고(STEP 06)**: 선택 기간과 겹치는 계획들의 할 일 전체를 합쳐 같은 규칙으로 집계한다. 집계 함수 `summarizePlans(db, planIds, now)`가 계획 ID 목록을 받으므로 그대로 재사용한다.
+  - **오늘**: C30의 오늘은 기간과 무관하게 Asia/Seoul 기준 실제 오늘이다. 서버가 주입 가능한 현재 시각(`createApp(pool, { now })`)으로 'YYYY-MM-DD'를 계산해 SQL에 넘긴다.
+  - **근거 목록**: 항목별 WHERE 조건은 `METRIC_WHERE` 한 곳에 정의하고, 집계(COUNT)와 근거 목록(`evidence()`, STEP 06 화면용)이 같은 조건을 쓴다.
 - 사용자 입력은 텍스트로만 렌더링한다(innerHTML, dangerouslySetInnerHTML 금지). SQL은 항상 매개변수화한다.
 
 ## 환경 분리와 비밀 설정

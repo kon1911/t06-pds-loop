@@ -7,6 +7,7 @@ import { ZodError } from "zod";
 import { HttpError } from "./errors.ts";
 import { executionLogRoutes } from "./routes/executionLogs.ts";
 import { planRoutes } from "./routes/plans.ts";
+import { reviewRoutes } from "./routes/reviews.ts";
 import { taskRoutes } from "./routes/tasks.ts";
 
 export type AppOptions = {
@@ -35,6 +36,7 @@ export function createApp(pool: pg.Pool, options: AppOptions = {}) {
   app.use("/api", planRoutes(pool));
   app.use("/api", taskRoutes(pool));
   app.use("/api", executionLogRoutes(pool));
+  app.use("/api", reviewRoutes(pool));
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: { code: "not_found", message: "없는 API 경로입니다." } });
   });

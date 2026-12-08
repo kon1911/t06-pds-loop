@@ -26,7 +26,7 @@ DB 관련 명령(`.env` 필요):
 pnpm run db:check          # 4개 연결에 SELECT 1 (값은 출력하지 않음)
 pnpm run db:migrate:dev    # pds-dev에 마이그레이션 적용 (DATABASE_URL = direct)
 pnpm run db:migrate:test   # pds-test에 마이그레이션 적용 (TEST_DATABASE_URL = direct)
-pnpm run test:db           # pds-test에서 마이그레이션 up/down/up, 계약 비교, 제약 조건 테스트
+pnpm run test:db           # pds-test: 마이그레이션·계약·제약 + API 통합 테스트(파일 순차). 출력은 test-logs/db/*.log에 저장
 ```
 
 E2E 스크린샷은 `e2e-artifacts/screenshots/`에 저장되며 Git에 올리지 않는다.

@@ -63,14 +63,17 @@ describe("계획 버전(C08)", () => {
     const plan = await createPlan(ctx);
     const res = await api(ctx).post(`/api/plans/${plan.id}/archive`).send({});
     expect(res.body).toMatchObject({ status: "archived", currentVersion: 2 });
-    expect((await api(ctx).get("/api/plans")).body.items).toHaveLength(0);
-    expect((await api(ctx).get("/api/plans?status=all")).body.items).toHaveLength(1);
+    // 다른 데이터가 있어도 판정이 흔들리지 않게 이 계획만 본다.
+    const ids = async (q: string) => (await api(ctx).get("/api/plans" + q)).body.items.map((p: { id: string }) => p.id);
+    expect(await ids("")).not.toContain(plan.id);
+    expect(await ids("?status=all")).toContain(plan.id);
     expect((await api(ctx).get(`/api/plans/${plan.id}/versions`)).body.items[1]).toMatchObject({ changeReason: "계획 보관" });
   });
 });
 
 describe("계획 입력 검증과 오류 응답", () => {
   it("잘못된 입력은 400", async () => {
+    const before = (await api(ctx).get("/api/plans?status=all")).body.items.length;
     const base = { title: "x", startDate: "2026-12-01", endDate: "2026-12-31", estimatedMinutes: 0 };
     const cases: [Record<string, unknown>, string][] = [
       [{ ...base, endDate: "2026-11-30" }, "invalid_period"],
@@ -89,7 +92,8 @@ describe("계획 입력 검증과 오류 응답", () => {
       expect(res.body.error.code, JSON.stringify(body)).toBe(code);
       expect(typeof res.body.error.message).toBe("string");
     }
-    expect((await api(ctx).get("/api/plans?status=all")).body.items).toHaveLength(0);
+    expect((await api(ctx).get("/api/plans?status=all")).body.items).toHaveLength(before);
+    expect(ctx.createdPlanIds.size).toBe(0);
   });
 
   it("없는 ID는 404, 잘못된 ID 형식은 400", async () => {
