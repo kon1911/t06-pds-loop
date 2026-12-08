@@ -367,6 +367,79 @@ describe("제약 조건 (트랜잭션 안에서 실행 후 ROLLBACK)", () => {
         expect(await minutesOf(id)).toBe(50);
       });
     });
+
+    describe("actual_minutes_manual: 자동 계산과 직접 입력 구분", () => {
+      type Row = { actual_minutes: number; actual_minutes_manual: boolean };
+      // 10:00 ~ 11:00 → 상한 60분
+      const create = async (minutes: number | null) =>
+        (
+          await client.query<{ id: string } & Row>(
+            `INSERT INTO execution_logs (task_id, started_at, ended_at, actual_minutes)
+             VALUES ($1, '2026-12-08T10:00:00Z', '2026-12-08T11:00:00Z', $2)
+             RETURNING id, actual_minutes, actual_minutes_manual`,
+            [taskId, minutes],
+          )
+        ).rows[0];
+      const update = async (id: string, set: string) =>
+        (
+          await client.query<Row>(
+            `UPDATE execution_logs SET ${set} WHERE id = $1 RETURNING actual_minutes, actual_minutes_manual`,
+            [id],
+          )
+        ).rows[0];
+
+      it("생성할 때 값을 보내면 직접 입력, 비우면 자동 계산으로 표시한다", async () => {
+        expect(await create(50)).toMatchObject({ actual_minutes: 50, actual_minutes_manual: true });
+        expect(await create(null)).toMatchObject({ actual_minutes: 60, actual_minutes_manual: false });
+      });
+
+      it("자동 계산 기록의 시각을 고치면 다시 계산한다", async () => {
+        const { id } = await create(null);
+        expect(await update(id, "ended_at = '2026-12-08T10:40:00Z'")).toEqual({
+          actual_minutes: 40,
+          actual_minutes_manual: false,
+        });
+        expect(await update(id, "ended_at = '2026-12-08T12:30:00Z'")).toEqual({
+          actual_minutes: 150,
+          actual_minutes_manual: false,
+        });
+      });
+
+      it("직접 입력 기록의 시각을 고치면 값을 유지한다", async () => {
+        const { id } = await create(50);
+        expect(await update(id, "ended_at = '2026-12-08T12:30:00Z'")).toEqual({
+          actual_minutes: 50,
+          actual_minutes_manual: true,
+        });
+      });
+
+      it("직접 입력값이 새 상한을 넘으면 거부한다(API는 400으로 응답, STEP 02-2)", async () => {
+        const { id } = await create(50);
+        await rejects("UPDATE execution_logs SET ended_at = '2026-12-08T10:40:00Z' WHERE id = $1", [id], "23514");
+        expect(await update(id, "memo = memo")).toEqual({ actual_minutes: 50, actual_minutes_manual: true });
+      });
+
+      it("자동 계산으로 되돌리면 다시 계산한다(manual = false 또는 값 NULL)", async () => {
+        const a = await create(50);
+        expect(await update(a.id, "actual_minutes_manual = false")).toEqual({
+          actual_minutes: 60,
+          actual_minutes_manual: false,
+        });
+        const b = await create(50);
+        expect(await update(b.id, "actual_minutes_manual = false, actual_minutes = NULL")).toEqual({
+          actual_minutes: 60,
+          actual_minutes_manual: false,
+        });
+      });
+
+      it("자동 계산 기록에 값을 직접 넣으면 직접 입력으로 바뀐다", async () => {
+        const { id } = await create(null);
+        expect(await update(id, "actual_minutes = 45")).toEqual({
+          actual_minutes: 45,
+          actual_minutes_manual: true,
+        });
+      });
+    });
   });
 
   it("존재하지 않는 FK를 거부한다", async () => {

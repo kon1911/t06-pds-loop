@@ -40,7 +40,7 @@ routes (요청 검증, 응답 형식) → services (규칙·트랜잭션·집계
 | plans | 계획(기간·우선순위·성공 기준·예상 시간) | end_date ≥ start_date, 분 ≥ 0, current_version |
 | plan_versions | 수정 전 계획 스냅샷 | UNIQUE(plan_id, version_no), UPDATE·DELETE·TRUNCATE 트리거로 거부 |
 | tasks | 할 일 | status는 in_progress/done만, 소프트 삭제(deleted_at), completion_version |
-| execution_logs | 실행 기록 | ended_at > started_at, 0 ≤ actual_minutes ≤ 종료 − 시작(분, 내림). 쉬는 시간을 빼고 기록할 수 있다. 값을 비워 보내면 DB 트리거가 종료 − 시작으로 채운다 |
+| execution_logs | 실행 기록 | ended_at > started_at, 0 ≤ actual_minutes ≤ 종료 − 시작(분, 내림). 쉬는 시간을 빼고 기록할 수 있다. 값을 비워 보내면 DB 트리거가 종료 − 시작으로 채운다. `actual_minutes_manual`로 자동 계산/직접 입력을 구분하고, 자동 계산 기록은 시각을 고치면 다시 계산되며 직접 입력 값은 유지된다(새 상한 초과 시 거부 → API 400). 판정은 트리거 한 곳에서 한다 |
 | completion_records | 완료 이력(멱등) | UNIQUE(idempotency_key), UNIQUE(task_id, completion_version), 취소는 cancelled_at |
 | reviews | 회고와 개선점 | applied_plan_id ↔ plans.source_review_id로 다음 계획 반영 추적 |
 

@@ -1,13 +1,16 @@
 {
   "version": 2,
-  "revision": "2026-12-08 STEP 02-1 확정 (actual_minutes를 상한 조건 + 빈 값 자동 계산으로 변경)",
+  "revision": "2026-12-08 STEP 02-1 확정 (actual_minutes 상한 조건 + 빈 값 자동 계산, actual_minutes_manual로 자동/직접 입력 구분)",
   "engine": "PostgreSQL (Neon)",
-  "migration": "db/migrations/1765152000000_initial-schema.js",
+  "migrations": [
+    "db/migrations/1765152000000_initial-schema.js",
+    "db/migrations/1765238400000_execution-logs-manual-flag.js"
+  ],
   "verification": "tests/db/schema.test.ts가 information_schema와 이 파일의 tables 섹션(컬럼·타입·NULL 여부·FK·UNIQUE·트리거)을 자동 비교한다",
   "units": {
     "duration": "분(정수). 모든 *_minutes 컬럼은 integer이며 CHECK (>= 0)",
     "taskEstimateNull": "tasks.estimated_minutes의 NULL은 '미입력'. 화면에는 미입력으로 표시하고 집계 합계에서는 0으로 더한다",
-    "executionMinutes": "execution_logs.actual_minutes는 0 ≤ actual_minutes ≤ floor((ended_at − started_at)의 초 / 60)이다. 쉬는 시간을 빼고 기록할 수 있도록 종료 − 시작과 같을 것을 강제하지 않는다. 값을 비워(NULL 또는 생략) 보내면 트리거 execution_logs_fill_actual_minutes가 종료 − 시작(분, 내림)으로 채운다. 저장된 값은 항상 NULL이 아니다"
+    "executionMinutes": "execution_logs.actual_minutes는 0 ≤ actual_minutes ≤ floor((ended_at − started_at)의 초 / 60)이다. 쉬는 시간을 빼고 기록할 수 있도록 종료 − 시작과 같을 것을 강제하지 않는다. 값을 비워(NULL 또는 생략) 보내면 트리거 execution_logs_fill_actual_minutes가 종료 − 시작(분, 내림)으로 채운다. 저장된 값은 항상 NULL이 아니다. actual_minutes_manual이 false면 자동 계산 값, true면 사용자가 직접 넣은 값이다"
   },
   "dateRules": {
     "calendarDates": "DATE 컬럼은 'YYYY-MM-DD' 문자열로 주고받는다. node-pg에서 OID 1082 타입 파서를 문자열 그대로 반환하도록 설정한다(apps/api/src/db.ts). JS Date로 변환하지 않는다",
@@ -97,6 +100,7 @@
         "started_at": { "type": "timestamptz", "nullable": false },
         "ended_at": { "type": "timestamptz", "nullable": false },
         "actual_minutes": { "type": "int4", "nullable": false },
+        "actual_minutes_manual": { "type": "bool", "nullable": false, "default": "false" },
         "blocker_reason": { "type": "text", "nullable": true },
         "memo": { "type": "text", "nullable": true },
         "created_at": { "type": "timestamptz", "nullable": false, "default": "now()" }
@@ -110,7 +114,15 @@
         "blocker_reason은 NULL이거나 공백이 아닌 문자열"
       ],
       "triggers": ["execution_logs_fill_actual_minutes"],
-      "rule": "actual_minutes를 비워 보내면(INSERT·UPDATE 모두) 트리거가 종료 − 시작(분, 내림)으로 채운다. 값을 보내면 0 이상, 종료 − 시작 이하만 받는다"
+      "rule": "자동/직접 판정은 트리거 execution_logs_fill_actual_minutes 한 곳에서 한다. INSERT: actual_minutes를 보내면 manual = true, 비우면 종료 − 시작으로 계산하고 manual = false. UPDATE: actual_minutes = NULL이면 다시 계산하고 manual = false(자동 계산으로 되돌리기). 값을 바꿔 보내면 manual = true. 값을 그대로 두면 manual = false인 기록만 종료 − 시작으로 다시 계산하고(시각 수정, manual을 false로 바꾸는 되돌리기 포함), manual = true인 기록은 값을 유지한다. 유지한 값이 새 상한을 넘으면 CHECK(SQLSTATE 23514)가 거부한다. 값은 항상 0 이상, 종료 − 시작 이하다",
+      "apiRules": {
+        "stage": "STEP 02-2에서 구현하고 API 테스트로 검증한다",
+        "create": "요청에 actual_minutes가 있으면 그대로 저장(직접 입력), 없으면 비워서 보낸다(자동 계산)",
+        "updateTimes": "시작·종료 시각을 바꿀 때 manual = false면 actual_minutes = NULL을 함께 보내 다시 계산한다. manual = true면 값을 유지한다(트리거도 같은 규칙을 강제한다)",
+        "exceedsLimit": "직접 입력값이 새 상한을 넘어 DB가 23514로 거부하면 400으로 응답하고, 직접 입력한 값이 바뀐 시각 범위(분)를 넘는다는 이유와 두 값을 알려 준다",
+        "revertToAuto": "'자동 계산으로 되돌리기' 요청은 actual_minutes_manual = false, actual_minutes = NULL로 보내 다시 계산한다",
+        "response": "실행 기록 응답에 actual_minutes와 actual_minutes_manual을 함께 내보낸다. 화면은 기록마다 '자동 계산' 또는 '직접 입력'을 표시한다"
+      }
     },
     "completion_records": {
       "columns": {

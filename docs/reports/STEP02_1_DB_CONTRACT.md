@@ -68,6 +68,33 @@ actual_minutes 관련 새 테스트(모두 pds-test에서 트랜잭션 안에서
 | `pnpm test` (Vitest) | 4/4 통과 |
 | pds-dev 조회(임시 스크립트, 카탈로그 SELECT만, 실행 후 삭제) | `execution_logs`의 CHECK 4개(`actual_minutes_check`, `blocker_reason_check`, `minutes_within_check`, `time_order_check`), 트리거 `execution_logs_fill_actual_minutes`, 함수 `pds_fill_actual_minutes` 존재, 적용된 마이그레이션 `1765152000000_initial-schema` 1개 → 현재 마이그레이션 파일과 같은 상태 |
 
+### 사용자 결정 반영: 실제 소요 시간의 자동/직접 입력 구분
+위 위험 항목에 대한 사용자 결정에 따라 아래를 바꿨다.
+- 새 마이그레이션 `db/migrations/1765238400000_execution-logs-manual-flag.js`를 추가했다. 이미 적용된 초기 마이그레이션은 수정하지 않았다.
+  - `execution_logs.actual_minutes_manual boolean NOT NULL DEFAULT false` 컬럼을 추가했다.
+  - 기존 행은 저장된 값이 종료 − 시작과 다르면 `true`로 채운다. 적용 시점에 dev·test 모두 0행이라 실제로 바뀐 행은 없다.
+  - 트리거 함수 `pds_fill_actual_minutes()`를 교체했다. down은 이전 함수로 되돌리고 컬럼을 삭제한다.
+- **설계 선택(Claude 판단)**: 자동/직접 판정을 API에만 맡기지 않고, 이미 값을 계산하던 DB 트리거 한 곳에서 강제한다. API가 NULL을 보내지 않아도 자동 계산 기록은 다시 계산되고, 직접 입력값은 유지된다. API는 사용자 결정대로 NULL을 보내는 규칙을 그대로 따르며, 두 방식이 충돌하지 않는다.
+  - INSERT: 값이 있으면 manual = true, 비우면 계산하고 manual = false
+  - UPDATE: NULL이면 다시 계산하고 manual = false / 값을 바꾸면 manual = true / 값을 그대로 두면 manual = false인 기록만 다시 계산(시각 수정, 되돌리기)하고 manual = true인 기록은 유지한다. 유지한 값이 새 상한을 넘으면 CHECK 23514로 거부한다
+- `contracts/pds-schema-v2.json`에 컬럼, 규칙, `migrations` 목록, STEP 02-2용 `apiRules`(생성·시각 수정·400 응답·되돌리기·응답 필드와 화면 표시)를 반영했다. `docs/ARCHITECTURE.md`의 데이터 모델 표에도 반영했다.
+
+| 사용자가 지정한 테스트 경우 | DB 테스트(pds-test) | 결과 |
+|---|---|---|
+| (생성 규칙) 값을 보내면 직접 입력, 비우면 자동 | 50 → manual true / NULL → 60, manual false | 통과 |
+| 자동값 기록의 시각 수정 → 다시 계산 | 종료 10:40 → 40, 12:30 → 150 | 통과 |
+| 직접 입력 기록의 시각 수정 → 유지 | 종료 12:30 → 50 유지 | 통과 |
+| 직접 입력값이 새 상한 초과 → 400 | DB는 23514로 거부, 값 50 유지. **400 응답 변환은 API가 없어 STEP 02-2에서 API 테스트로 검증** | DB 부분 통과 / API 부분 미구현 |
+| 자동 계산으로 되돌리기 → 다시 계산 | `manual = false`만 보내도, `NULL`과 함께 보내도 60으로 다시 계산 | 통과 |
+| (추가) 자동 기록에 값을 직접 넣음 | 45 → manual true | 통과 |
+
+| 명령 | 결과 |
+|---|---|
+| `pnpm run typecheck` | 오류 0 |
+| `pnpm run test:db` (pds-test) | **29/29 통과** (기존 23 + 추가 6. up→down→up에 새 마이그레이션 포함, 계약 비교에 새 컬럼 포함) |
+| `pnpm run db:migrate:dev` | `1765238400000_execution-logs-manual-flag` 적용 완료. Git Bash에서 처음 실행했을 때는 pnpm 경로 오류(`Cannot find module ...pnpm.mjs`)로 실행되지 않았고, PowerShell에서 다시 실행해 성공 |
+| pds-dev 조회(임시 스크립트, SELECT만, 실행 후 삭제) | 마이그레이션 2개 적용, `actual_minutes_manual` boolean / NOT NULL / 기본값 false, 새 트리거 함수 반영, plans·execution_logs 0행 |
+
 ## 4) 평가 기준별 판정 변화
 | 기준 | 이전 | 이후 | 이유 |
 |---|---|---|---|
@@ -82,10 +109,13 @@ actual_minutes 관련 새 테스트(모두 pds-test에서 트랜잭션 안에서
 - **집계 영향(C32)**: 실제 시간 합계는 저장된 actual_minutes를 그대로 더한다. 쉬는 시간을 뺀 값이 들어가면 시각 차이 합계와 다를 수 있으며, 이는 의도된 동작이다.
 - **pg SSL 경고**: 연결할 때마다 pg가 "sslmode 'require' 등은 'verify-full'의 별칭으로 처리되며, pg v9부터 libpq 방식으로 바뀐다"는 경고를 낸다. 지금은 동작에 문제가 없다. pg 9로 올릴 때 연결 문자열의 sslmode를 `verify-full`로 명시할지 결정해야 한다(값 변경은 사용자가 직접).
 - STEP 01.5에서 지적한 미리보기 데이터의 프로덕션 번들 포함, 화면 쪽 집계 코드(`apps/web/src/model.ts`)는 STEP 02-2 범위로 남아 있다.
-- **UPDATE 시 자동 계산 값의 고정**: 처음에 비워서 자동 계산된 값도, 이후에는 "저장된 값"으로 취급된다. 시각만 바꾸는 UPDATE에서는 다시 계산되지 않는다(예: 60분으로 채워진 뒤 종료를 늘려도 60 유지, 줄이면 CHECK 거부). 다시 계산하려면 API가 `actual_minutes = NULL`을 함께 보내야 한다. STEP 02-2 API 설계에서 "시각 수정 시 사용자가 값을 직접 넣지 않았으면 NULL을 보낸다"를 정해야 한다.
+- ~~UPDATE 시 자동 계산 값의 고정~~ → **해결**: 사용자 결정에 따라 `actual_minutes_manual`을 추가했고, 자동 계산 기록은 시각을 고치면 다시 계산된다(위 3번 참조).
+- **STEP 02-2에 남은 일**: API의 23514 → 400 변환과 이유 메시지, "자동 계산으로 되돌리기" 엔드포인트, 실행 기록마다 "자동 계산"/"직접 입력" 표시. 계약의 `execution_logs.apiRules`에 요구사항으로 적어 두었다.
+- **트리거의 판정 규칙**: UPDATE에서 actual_minutes를 이전과 같은 값으로 보내면 "값을 바꾸지 않음"으로 본다. 그래서 자동 계산 기록에 우연히 같은 숫자를 직접 입력하면 직접 입력으로 바뀌지 않는다. 직접 입력으로 고정하려면 API가 `actual_minutes_manual = true`를 함께 보내야 한다. 이 경우 트리거는 manual = true와 값을 그대로 유지한다.
 - pds-test 스키마 테스트는 마이그레이션 down을 실행하므로, pds-test에 남겨 둘 데이터가 생기면 함께 지워진다(pds-test 전용 규칙으로 허용).
 
 ## 7) 확인하지 못한 것
 - pds-dev 스키마를 계약과 자동 비교하지는 않았다. 같은 마이그레이션 파일을 적용했고 테이블 수가 같다는 것까지만 확인했다(계약 비교 테스트는 pds-test에서만 실행).
 - pooled 연결로 마이그레이션·트랜잭션 테스트가 되는지는 확인하지 않았다(설계상 direct만 사용).
-- pds-prod: 이번 단계 범위 밖이라 접속하지 않았다.
+- pds-prod: 이번 단계 범위 밖이라 접속하지 않았다. 배포 시 마이그레이션 2개를 순서대로 적용해야 한다.
+- 직접 입력값이 새 상한을 넘을 때의 400 응답과 화면의 "자동 계산"/"직접 입력" 표시: API와 화면 연결이 STEP 02-2 범위라 구현하지도 검증하지도 않았다.
