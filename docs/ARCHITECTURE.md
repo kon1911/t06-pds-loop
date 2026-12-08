@@ -20,7 +20,32 @@ STEP 02-B에서 확인할 것:
 - `/api/*` rewrite와 SPA 대체 rewrite를 함께 쓰는 구체적 `vercel.json` 예시는 공식 문서에서 찾지 못했다. 배포 미리보기에서 직접 검증한다.
 - Vercel 함수 리전을 Neon 리전(싱가포르)과 맞출 수 있는지 Hobby 설정 화면에서 확인한다.
 
-로컬 개발에서는 Vite 개발 서버가 `/api`를 로컬 Express 프로세스로 프록시한다(STEP 02-2).
+로컬 개발에서는 Vite 개발 서버가 `/api`를 로컬 Express 프로세스(`pnpm run dev:api`, 기본 3000번, `API_PORT`로 변경)로 프록시한다(`vite.config.ts`, STEP 02-2a). `vite.config.ts`는 `envDir: false`로 루트 `.env`(서버 비밀값)를 브라우저 빌드에서 읽지 않는다.
+
+## API 서버 기반(STEP 02-2a)
+- 진입점: `apps/api/src/app.ts`의 `createApp(pool, { now })`. 로컬 실행은 `apps/api/src/server.ts`이고, Vercel 함수 진입점은 STEP 02-B에서 같은 `createApp`을 감싼다.
+- 연결: 앱은 pooled 연결(`DATABASE_URL_POOLED`)을 쓴다. 서버리스에 맞춰 Pool을 작게 둔다: `max 5`, `idleTimeoutMillis 10초`, `connectionTimeoutMillis 10초`, `allowExitOnIdle`. Pool `error` 이벤트는 메시지만 기록한다(연결 문자열 미출력). Vercel의 `attachDatabasePool` 적용 여부는 STEP 02-B에서 확인한다.
+- SSL: Neon 문서는 `sslmode=verify-full`을 권장한다. pg 8은 `require`·`prefer`·`verify-ca`를 verify-full처럼 다루면서 경고를 낸다. `db.ts`의 `normalizeSslMode()`가 연결 직전에 이 값들을 `verify-full`로 바꾼다. `.env` 값은 바꾸지 않는다. 경고 0건.
+- 보안 헤더: `helmet`, `x-powered-by` 제거. JSON 본문 최대 100kb(초과 413).
+- 오류 형식: 모든 오류는 `{ "error": { "code", "message", "details"? } }`. 400(입력 검증 `invalid_request`, `invalid_json` 등), 404, 409(`version_conflict`), 413, 422(`idempotency_key_reused`), 500(`internal`). 응답에 스택·파일 경로·SQL·제약 이름을 넣지 않고, 500 로그에는 오류 이름만 남긴다.
+- `GET /api/health`: `{ status, db }`만 돌려준다(DB 정상 200, 실패 503). 버전·호스트·환경 정보는 넣지 않는다.
+
+## API 목록(STEP 02-2a 기준)
+| 메서드·경로 | 설명 |
+|---|---|
+| `GET /api/plans?status=active·archived·all` | 계획 목록(기본 active) |
+| `POST /api/plans` | 계획 생성 + V1 저장(한 트랜잭션) |
+| `GET` · `PATCH /api/plans/:id` | 상세 · 수정(`changeReason` 필수, 선택 `expectedVersion` 불일치 시 409). 수정과 새 버전 추가는 한 트랜잭션 |
+| `POST /api/plans/:id/archive` | 보관(새 버전 추가) |
+| `GET /api/plans/:id/versions` | 버전 목록(스냅샷 포함) |
+| `GET /api/plans/:planId/tasks` | 할 일 목록. `q`, `status`, `priority`, `tag`, `due_from`, `due_to`, `sort`(created_at·due_date·priority·title·estimated_minutes), `dir`. 정렬은 `기준 dir NULLS LAST → created_at ASC → id ASC`로 고정(마감일 없는 할 일은 방향과 관계없이 뒤) |
+| `POST /api/plans/:planId/tasks` | 할 일 생성(보관된 계획이면 400) |
+| `GET` · `PATCH` · `DELETE /api/tasks/:id` | 상세(실행 기록 포함) · 수정 · 소프트 삭제(204) |
+| `POST /api/tasks/:id/complete` · `/uncomplete` | `Idempotency-Key` 헤더 필수(8~200자, 영숫자·`_`·`-`). 같은 키 재전송은 첫 응답을 그대로 돌려주고 `Idempotent-Replayed: true`. 다른 할 일·동작에 쓴 키는 422 |
+| `GET` · `POST /api/tasks/:taskId/execution-logs` | 실행 기록 목록 · 생성 |
+| `PATCH /api/execution-logs/:id` · `POST /api/execution-logs/:id/revert-auto` | 수정(실제 시간을 보내면 항상 직접 입력) · 자동 계산으로 되돌리기 |
+
+멱등 처리: 할 일 행을 `SELECT ... FOR UPDATE`로 잠근 뒤 `idempotency_keys`에서 키를 찾는다. 처음 보는 키면 상태를 바꾸고(완료는 `completion_records`에 새 버전 추가, 취소는 `cancelled_at` 기록) 응답 본문을 키와 함께 저장한다. 같은 할 일에 대한 요청이 잠금으로 직렬화되므로 다른 키 여러 개가 동시에 와도 완료 기록은 1건이다.
 
 ## 계층과 T07 확장 지점
 ```text
@@ -42,6 +67,7 @@ routes (요청 검증, 응답 형식) → services (규칙·트랜잭션·집계
 | tasks | 할 일 | status는 in_progress/done만, 소프트 삭제(deleted_at), completion_version |
 | execution_logs | 실행 기록 | ended_at > started_at, 0 ≤ actual_minutes ≤ 종료 − 시작(분, 내림). 쉬는 시간을 빼고 기록할 수 있다. 값을 비워 보내면 DB 트리거가 종료 − 시작으로 채운다. `actual_minutes_manual`로 자동 계산/직접 입력을 구분하고, 자동 계산 기록은 시각을 고치면 다시 계산되며 직접 입력 값은 유지된다(새 상한 초과 시 거부 → API 400). 판정은 트리거 한 곳에서 한다 |
 | completion_records | 완료 이력(멱등) | UNIQUE(idempotency_key), UNIQUE(task_id, completion_version), 취소는 cancelled_at |
+| idempotency_keys | 완료·완료 취소 요청 키와 첫 응답 | key PK, action은 complete/uncomplete, task_id FK. 같은 키 재전송 시 저장된 응답을 돌려준다(STEP 02-2a 마이그레이션) |
 | reviews | 회고와 개선점 | applied_plan_id ↔ plans.source_review_id로 다음 계획 반영 추적 |
 
 "지연"과 "막힘"은 저장하는 상태가 아니라 집계 규칙으로 판정한다. STEP 01 화면의 5개 상태 선택지는 STEP 02-2에서 이 모델에 맞춰 바꾼다.

@@ -1,44 +1,8 @@
 // pds-test 전용 스키마 테스트. 실행: pnpm run test:db (.env의 TEST_DATABASE_URL = pds-test direct 사용)
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { runner } from "node-pg-migrate";
 import { createPool, pg } from "../../apps/api/src/db.ts";
-
-const TEST_KEY = "TEST_DATABASE_URL";
-const url = process.env[TEST_KEY] ?? "";
-
-/** 연결 문자열의 호스트만 비교한다(값은 출력하지 않음). pooled 호스트의 -pooler 접미사는 제거. */
-function host(value: string | undefined) {
-  if (!value) return "";
-  try {
-    return new URL(value).hostname.replace("-pooler", "");
-  } catch {
-    return "";
-  }
-}
-
-function assertTestDatabase() {
-  if (!url) throw new Error(`${TEST_KEY}가 비어 있습니다. pds-test direct 연결 문자열이 필요합니다.`);
-  const testHost = host(url);
-  if (!testHost) throw new Error(`${TEST_KEY} 형식을 해석할 수 없습니다.`);
-  if (host(process.env.TEST_DATABASE_URL_POOLED) && host(process.env.TEST_DATABASE_URL_POOLED) !== testHost)
-    throw new Error("TEST_DATABASE_URL과 TEST_DATABASE_URL_POOLED가 서로 다른 엔드포인트를 가리킵니다.");
-  for (const key of ["DATABASE_URL", "DATABASE_URL_POOLED"]) {
-    if (host(process.env[key]) === testHost)
-      throw new Error(`${TEST_KEY}가 ${key}와 같은 DB를 가리킵니다. pds-test 외에는 테스트를 실행하지 않습니다.`);
-  }
-}
-
-const migrate = (direction: "up" | "down") =>
-  runner({
-    databaseUrl: url,
-    dir: "db/migrations",
-    migrationsTable: "pgmigrations",
-    direction,
-    count: Infinity,
-    checkOrder: true,
-    log: () => {},
-  });
+import { assertTestDatabase, migrate, testUrl as url } from "../helpers/testDb.ts";
 
 const contract = JSON.parse(readFileSync("contracts/pds-schema-v2.json", "utf8")) as {
   tables: Record<

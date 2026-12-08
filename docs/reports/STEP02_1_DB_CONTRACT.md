@@ -95,6 +95,12 @@ actual_minutes 관련 새 테스트(모두 pds-test에서 트랜잭션 안에서
 | `pnpm run db:migrate:dev` | `1765238400000_execution-logs-manual-flag` 적용 완료. Git Bash에서 처음 실행했을 때는 pnpm 경로 오류(`Cannot find module ...pnpm.mjs`)로 실행되지 않았고, PowerShell에서 다시 실행해 성공 |
 | pds-dev 조회(임시 스크립트, SELECT만, 실행 후 삭제) | 마이그레이션 2개 적용, `actual_minutes_manual` boolean / NOT NULL / 기본값 false, 새 트리거 함수 반영, plans·execution_logs 0행 |
 
+### 실행 환경: Git Bash에서 pnpm을 찾지 못한 문제
+- **증상**: `pnpm run db:migrate:dev`를 Git Bash에서 실행하자 `Error: Cannot find module 'C:\Program Files\Git\Users\kon19\AppData\Roaming\npm\node_modules\pnpm\bin\pnpm.mjs'`가 나왔다.
+- **원인(재현 확인)**: 그 명령은 Claude가 PATH 앞에 `$APPDATA/npm`을 붙여 실행한 것이다. `$APPDATA`는 Windows 형식(`C:\Users\kon19\AppData\Roaming`)이다. npm이 만든 `pnpm` 셸 스크립트는 자기 위치(`$0`)로 설치 폴더를 계산하는데, 백슬래시와 `C:` 경로가 섞이자 Git 설치 폴더(`C:\Program Files\Git`)를 기준으로 경로를 잘못 이어 붙였다. 같은 방식으로 PATH를 붙이면 지금도 같은 오류가 재현된다. `cygpath -u`로 바꾼 경로(`/c/Users/kon19/AppData/Roaming/npm`)를 붙이면 정상이다.
+- **현재 상태**: Windows 사용자 PATH에 `C:\Users\kon19\AppData\Roaming\npm`, 시스템 PATH에 `C:\Program Files\nodejs\`가 등록되어 있다. Git Bash의 PATH에는 이 두 경로가 `/c/...` 형식으로 들어 있어 `node -v`(v26.14.0)와 `pnpm -v`(11.25.0)가 그대로 실행된다. 이번 API 작업의 설치·타입 검사·DB·API 테스트도 Git Bash에서 실행했다.
+- **해결 방법**: 따로 고칠 설정은 없다. Git Bash에서 PATH를 손으로 붙일 때는 Windows 형식 경로를 쓰지 말고 `cygpath -u "$APPDATA"`처럼 바꾼 경로를 쓴다. Node를 설치하기 전에 연 터미널(또는 앱)은 새 PATH를 모르므로, 설치 후에는 터미널을 새로 연다. 고칠 수 있는 문제였으므로 CLAUDE.md는 바꾸지 않았다.
+
 ## 4) 평가 기준별 판정 변화
 | 기준 | 이전 | 이후 | 이유 |
 |---|---|---|---|
