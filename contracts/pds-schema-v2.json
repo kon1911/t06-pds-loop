@@ -1,121 +1,177 @@
 {
   "version": 2,
-  "stage": "STEP 01 논리 계약. PostgreSQL 생성 및 적용은 STEP 02",
-  "engine": "PostgreSQL",
+  "revision": "2026-12-08 STEP 02-1 확정 (actual_minutes를 상한 조건 + 빈 값 자동 계산으로 변경)",
+  "engine": "PostgreSQL (Neon)",
+  "migration": "db/migrations/1765152000000_initial-schema.js",
+  "verification": "tests/db/schema.test.ts가 information_schema와 이 파일의 tables 섹션(컬럼·타입·NULL 여부·FK·UNIQUE·트리거)을 자동 비교한다",
   "units": {
-    "duration": "integer minutes >= 0; NULL = 미입력, 0 = 명시적 0분"
+    "duration": "분(정수). 모든 *_minutes 컬럼은 integer이며 CHECK (>= 0)",
+    "taskEstimateNull": "tasks.estimated_minutes의 NULL은 '미입력'. 화면에는 미입력으로 표시하고 집계 합계에서는 0으로 더한다",
+    "executionMinutes": "execution_logs.actual_minutes는 0 ≤ actual_minutes ≤ floor((ended_at − started_at)의 초 / 60)이다. 쉬는 시간을 빼고 기록할 수 있도록 종료 − 시작과 같을 것을 강제하지 않는다. 값을 비워(NULL 또는 생략) 보내면 트리거 execution_logs_fill_actual_minutes가 종료 − 시작(분, 내림)으로 채운다. 저장된 값은 항상 NULL이 아니다"
   },
   "dateRules": {
-    "calendarZone": "Asia/Seoul",
-    "calendarDates": "YYYY-MM-DD, DATE 형식. 날짜 비교는 서울 달력 기준",
-    "instants": "timestamptz. 오프셋이 포함된 ISO 8601로 교환하고 서울 시간으로 표시",
-    "period": "시작일과 종료일 포함. 계획 전체 집계가 기본이며 선택 기간은 할 일 날짜 기준",
-    "due": "deleted_at IS NULL AND status <> 'done' AND due_date < (now() AT TIME ZONE 'Asia/Seoul')::date"
+    "calendarDates": "DATE 컬럼은 'YYYY-MM-DD' 문자열로 주고받는다. node-pg에서 OID 1082 타입 파서를 문자열 그대로 반환하도록 설정한다(apps/api/src/db.ts). JS Date로 변환하지 않는다",
+    "instants": "timestamptz에 UTC로 저장한다. API 응답은 UTC ISO 8601('Z' 접미사)로 내보내고, 화면에서 Asia/Seoul로 바꿔 표시한다",
+    "today": "'오늘'은 (now() AT TIME ZONE 'Asia/Seoul')::date로 서버(DB)에서 계산한다"
+  },
+  "statusModel": {
+    "taskStatus": "in_progress | done 두 값만 저장한다. '지연'과 '막힘'은 저장하지 않고 집계 규칙으로 판정한다",
+    "planStatus": "active | archived",
+    "priority": "high | medium | low"
   },
   "tables": {
-    "workspaces": {
-      "columns": {
-        "id": "uuid primary key",
-        "name": "text not null"
-      }
-    },
     "plans": {
       "columns": {
-        "id": "uuid primary key",
-        "workspace_id": "uuid not null references workspaces.id",
-        "title": "text not null",
-        "goal": "text",
-        "start_date": "date not null",
-        "end_date": "date not null",
-        "priority": "smallint not null",
-        "success_criteria": "text",
-        "estimated_minutes": "integer",
-        "revision": "integer not null",
-        "source_review_id": "uuid references reviews.id",
-        "applied_improvement": "text"
+        "id": { "type": "uuid", "nullable": false, "default": "gen_random_uuid()" },
+        "title": { "type": "text", "nullable": false },
+        "start_date": { "type": "date", "nullable": false },
+        "end_date": { "type": "date", "nullable": false },
+        "priority": { "type": "text", "nullable": false, "default": "'medium'" },
+        "success_criteria": { "type": "text", "nullable": true },
+        "estimated_minutes": { "type": "int4", "nullable": false },
+        "current_version": { "type": "int4", "nullable": false, "default": "1" },
+        "source_review_id": { "type": "uuid", "nullable": true },
+        "status": { "type": "text", "nullable": false, "default": "'active'" },
+        "created_at": { "type": "timestamptz", "nullable": false, "default": "now()" },
+        "updated_at": { "type": "timestamptz", "nullable": false, "default": "now()" }
       },
+      "foreignKeys": { "source_review_id": "reviews.id" },
+      "unique": [],
       "checks": [
-        "start_date <= end_date",
-        "source review belongs to same workspace"
-      ]
+        "title 공백 불가",
+        "end_date >= start_date",
+        "priority IN (high, medium, low)",
+        "estimated_minutes >= 0",
+        "current_version >= 1",
+        "status IN (active, archived)"
+      ],
+      "triggers": ["plans_touch_updated_at"]
     },
     "plan_versions": {
       "columns": {
-        "plan_id": "uuid references plans.id",
-        "revision": "integer",
-        "snapshot": "jsonb not null",
-        "saved_at": "timestamptz not null"
+        "id": { "type": "uuid", "nullable": false, "default": "gen_random_uuid()" },
+        "plan_id": { "type": "uuid", "nullable": false },
+        "version_no": { "type": "int4", "nullable": false },
+        "snapshot": { "type": "jsonb", "nullable": false },
+        "change_reason": { "type": "text", "nullable": true },
+        "created_at": { "type": "timestamptz", "nullable": false, "default": "now()" }
       },
-      "primaryKey": [
-        "plan_id",
-        "revision"
-      ],
-      "rule": "수정 전 계획 전체를 같은 트랜잭션에 추가하며 버전은 불변"
+      "foreignKeys": { "plan_id": "plans.id" },
+      "unique": [["plan_id", "version_no"]],
+      "checks": ["version_no >= 1"],
+      "triggers": ["plan_versions_append_only", "plan_versions_no_truncate"],
+      "rule": "수정 전 계획 전체를 같은 트랜잭션에서 스냅샷으로 추가한다. UPDATE·DELETE·TRUNCATE는 트리거가 거부한다(C08)"
     },
     "tasks": {
       "columns": {
-        "id": "uuid primary key",
-        "plan_id": "uuid not null references plans.id",
-        "title": "text not null",
-        "task_date": "date not null",
-        "due_date": "date",
-        "priority": "smallint",
-        "tags": "text[] not null default '{}'",
-        "estimated_minutes": "integer",
-        "status": "text not null",
-        "revision": "integer not null",
-        "deleted_at": "timestamptz"
+        "id": { "type": "uuid", "nullable": false, "default": "gen_random_uuid()" },
+        "plan_id": { "type": "uuid", "nullable": false },
+        "title": { "type": "text", "nullable": false },
+        "description": { "type": "text", "nullable": true },
+        "due_date": { "type": "date", "nullable": true },
+        "priority": { "type": "text", "nullable": false, "default": "'medium'" },
+        "tags": { "type": "_text", "nullable": false, "default": "'{}'" },
+        "estimated_minutes": { "type": "int4", "nullable": true },
+        "status": { "type": "text", "nullable": false, "default": "'in_progress'" },
+        "completion_version": { "type": "int4", "nullable": false, "default": "0" },
+        "deleted_at": { "type": "timestamptz", "nullable": true },
+        "created_at": { "type": "timestamptz", "nullable": false, "default": "now()" },
+        "updated_at": { "type": "timestamptz", "nullable": false, "default": "now()" }
       },
-      "rule": "삭제는 집계에서 제외. 완료 전환은 기대 버전 검사와 트랜잭션으로 멱등 처리"
+      "foreignKeys": { "plan_id": "plans.id" },
+      "unique": [],
+      "checks": [
+        "title 공백 불가",
+        "priority IN (high, medium, low)",
+        "estimated_minutes >= 0 (NULL 허용)",
+        "status IN (in_progress, done)",
+        "completion_version >= 0"
+      ],
+      "triggers": ["tasks_touch_updated_at"],
+      "rule": "삭제는 deleted_at을 채우는 소프트 삭제이며 집계에서 제외한다. 완료 전환마다 completion_version을 1 올린다"
     },
     "execution_logs": {
       "columns": {
-        "id": "uuid primary key",
-        "task_id": "uuid not null references tasks.id",
-        "request_key": "uuid not null",
-        "started_at": "timestamptz",
-        "ended_at": "timestamptz",
-        "actual_minutes": "integer",
-        "block_reason": "text",
-        "note": "text",
-        "kind": "text not null"
+        "id": { "type": "uuid", "nullable": false, "default": "gen_random_uuid()" },
+        "task_id": { "type": "uuid", "nullable": false },
+        "started_at": { "type": "timestamptz", "nullable": false },
+        "ended_at": { "type": "timestamptz", "nullable": false },
+        "actual_minutes": { "type": "int4", "nullable": false },
+        "blocker_reason": { "type": "text", "nullable": true },
+        "memo": { "type": "text", "nullable": true },
+        "created_at": { "type": "timestamptz", "nullable": false, "default": "now()" }
       },
-      "unique": [
-        [
-          "task_id",
-          "request_key"
-        ]
-      ],
+      "foreignKeys": { "task_id": "tasks.id" },
+      "unique": [],
       "checks": [
-        "ended_at >= started_at when both provided",
-        "완료 전환 시 현재 상태를 확인하고 실제 상태 전환에만 기록 작성"
-      ]
+        "ended_at > started_at",
+        "actual_minutes >= 0",
+        "actual_minutes <= floor((ended_at - started_at)의 초 / 60)",
+        "blocker_reason은 NULL이거나 공백이 아닌 문자열"
+      ],
+      "triggers": ["execution_logs_fill_actual_minutes"],
+      "rule": "actual_minutes를 비워 보내면(INSERT·UPDATE 모두) 트리거가 종료 − 시작(분, 내림)으로 채운다. 값을 보내면 0 이상, 종료 − 시작 이하만 받는다"
+    },
+    "completion_records": {
+      "columns": {
+        "id": { "type": "uuid", "nullable": false, "default": "gen_random_uuid()" },
+        "task_id": { "type": "uuid", "nullable": false },
+        "completion_version": { "type": "int4", "nullable": false },
+        "completed_at": { "type": "timestamptz", "nullable": false, "default": "now()" },
+        "idempotency_key": { "type": "text", "nullable": false },
+        "cancelled_at": { "type": "timestamptz", "nullable": true }
+      },
+      "foreignKeys": { "task_id": "tasks.id" },
+      "unique": [["idempotency_key"], ["task_id", "completion_version"]],
+      "checks": [
+        "completion_version >= 1",
+        "idempotency_key 공백 불가",
+        "cancelled_at IS NULL OR cancelled_at >= completed_at"
+      ],
+      "triggers": [],
+      "rule": "같은 idempotency_key 또는 같은 (task_id, completion_version)로 두 번 완료해도 기록은 한 건이다(C21). 완료 취소는 행을 지우지 않고 cancelled_at을 채운다"
     },
     "reviews": {
       "columns": {
-        "id": "uuid primary key",
-        "plan_id": "uuid not null references plans.id",
-        "period_start": "date",
-        "period_end": "date",
-        "reflection": "text",
-        "improvement": "text",
-        "updated_at": "timestamptz not null"
-      }
+        "id": { "type": "uuid", "nullable": false, "default": "gen_random_uuid()" },
+        "plan_id": { "type": "uuid", "nullable": false },
+        "period_start": { "type": "date", "nullable": false },
+        "period_end": { "type": "date", "nullable": false },
+        "went_well": { "type": "text", "nullable": true },
+        "to_improve": { "type": "text", "nullable": true },
+        "gap_note": { "type": "text", "nullable": true },
+        "blocker_note": { "type": "text", "nullable": true },
+        "improvement": { "type": "text", "nullable": true },
+        "applied_plan_id": { "type": "uuid", "nullable": true },
+        "created_at": { "type": "timestamptz", "nullable": false, "default": "now()" },
+        "updated_at": { "type": "timestamptz", "nullable": false, "default": "now()" }
+      },
+      "foreignKeys": { "plan_id": "plans.id", "applied_plan_id": "plans.id" },
+      "unique": [],
+      "checks": [
+        "period_end >= period_start",
+        "applied_plan_id IS NULL OR applied_plan_id <> plan_id"
+      ],
+      "triggers": ["reviews_touch_updated_at"],
+      "rule": "개선점을 다음 계획에 반영하면 reviews.applied_plan_id와 plans.source_review_id로 양방향 연결한다(C33)"
     }
   },
   "aggregates": {
-    "scope": "선택 계획의 삭제되지 않은 할 일",
-    "completed": "현재 상태가 done인 할 일 수",
-    "blocked": "공백 이외 막힘 사유가 있는 실행 기록이 한 건 이상 존재하는 고유 할 일 수",
-    "expected": "할 일별 예상 분 합계. 실행 기록과 조인 시 예상 시간 중복 합산 금지",
-    "actual": "대상 할 일에 속한 모든 실행 기록의 실제 분 합계",
-    "difference": "actual - expected",
-    "empty": 0
+    "location": "회고 집계는 서버의 집계 서비스 한 곳에서만 계산한다(STEP 02-2 구현). 화면은 서버 응답을 표시만 한다",
+    "scope": "C28 계획 수: 선택한 계획(plan_id)에 속하고 deleted_at IS NULL인 할 일의 수",
+    "completed": "C29 완료 수: 범위 안에서 현재 status = 'done'인 할 일의 수. 완료를 취소하면 즉시 빠진다",
+    "late": "C30 지연 수: 범위 안에서 status <> 'done' AND due_date IS NOT NULL AND due_date < (now() AT TIME ZONE 'Asia/Seoul')::date인 할 일의 수. 완료한 할 일은 세지 않는다",
+    "blocked": "C31 막힘 수: 범위 안의 할 일 중 blocker_reason이 NULL이 아닌 실행 기록이 한 건 이상 있는 할 일의 수(할 일 단위로 한 번만 센다)",
+    "expected": "C32 예상 시간: 범위 안 할 일의 estimated_minutes 합계 = COALESCE(SUM(tasks.estimated_minutes), 0). 실행 기록과 조인하지 않고 따로 계산해 중복 합산을 막는다. 미입력(NULL)은 0으로 더한다",
+    "actual": "C32 실제 시간: 범위 안 할 일에 속한 모든 실행 기록의 actual_minutes 합계 = COALESCE(SUM(execution_logs.actual_minutes), 0). 실행 기록이 없으면 0",
+    "difference": "C32 차이 = 실제 시간 − 예상 시간",
+    "empty": "범위에 할 일이 하나도 없으면 모든 값이 0이다",
+    "planEstimate": "plans.estimated_minutes는 계획 자체에 저장한 예상 시간(C07)이며 C32 집계에는 쓰지 않는다"
   },
   "submission": {
     "source": "GitHub 공개 저장소의 full commit SHA 고정 URL",
-    "result": "공개 HTTPS URL",
+    "result": "Vercel 공개 HTTPS URL",
     "realData": "사용자가 직접 입력",
-    "authentication": "T07"
+    "authentication": "T07. T06에는 사용자 테이블이 없다"
   }
 }

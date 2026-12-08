@@ -12,5 +12,6 @@ playwright-report/
 *.backup
 .vercel/
 blob-report/
+e2e-artifacts/
 *.pem
 *.key

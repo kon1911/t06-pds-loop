@@ -1,30 +1,65 @@
-# PDS LOOP 초기 아키텍처
-## 요청과 저장 흐름
-React 화면 → 같은 출처의 Express /api → 서비스 → pg 저장소 → PostgreSQL. 개발 시 Vite가 /api를 프록시하고, 배포 시 Express가 웹 빌드 산출물도 제공한다. 제출 데이터의 원본은 PostgreSQL이다. 브라우저는 편집 중 값만 메모리에 두고, 저장 성공 응답 뒤 화면을 갱신한다. 새로고침하면 서버에서 다시 읽는다.
+# PDS LOOP 아키텍처
 
-## 일별 기록 설계안
-|개체|주요 필드와 제약|용도|
+2026-12-08 STEP 02-1에서 Vercel Hobby + Neon Free 기준으로 다시 썼다. 데이터 구조의 기준은 [DB 계약](../contracts/pds-schema-v2.json)이다.
+
+## 배포 구조: 정적 파일은 Vercel, /api만 Express
+```text
+브라우저 ──▶ Vercel CDN ── /, /assets/*  : Vite 빌드 결과(dist) 정적 제공
+         └─▶ /api/*  ──▶ Vercel Function 1개(Express 앱) ──▶ repository 계층 ──▶ Neon PostgreSQL
+```
+
+과제에서 검토한 두 안 중 **(나) 정적 파일은 Vercel이 직접 제공하고 /api만 Express가 처리**하는 구조로 정했다.
+
+근거는 Vercel 공식 문서(2026-12-08 확인)다.
+- [Express on Vercel](https://vercel.com/docs/frameworks/backend/express): Express 앱은 하나의 Vercel Function이 된다. 같은 문서에 `express.static()`은 무시되어 정적 파일을 제공하지 않으며, 정적 파일은 `public/**`에 두면 CDN이 제공한다고 적혀 있다. 그래서 (가) "Express가 API와 정적 파일을 함께 처리"하는 구조는 Vercel에서 그대로 동작하지 않는다.
+- [Node.js 런타임](https://vercel.com/docs/functions/runtimes/node-js): `api/` 폴더의 파일마다 별도 함수가 생기므로, 엔드포인트마다 함수를 만들지 말고 공용 핸들러 하나로 모으라고 권한다. 그래서 `/api/*`를 Express 앱 하나로 받는다.
+- [Vite on Vercel](https://vercel.com/docs/frameworks/frontend/vite): SPA는 `vercel.json` rewrite로 `/index.html`에 연결한다.
+- 이점: 정적 파일 요청이 함수 호출 수와 CPU 시간을 쓰지 않는다. Hobby 무료 한도([Hobby 플랜](https://vercel.com/docs/plans/hobby): 월 함수 호출 100만 회, Active CPU 4시간 등)를 API 요청에만 쓰게 된다.
+
+STEP 02-B에서 확인할 것:
+- `/api/*` rewrite와 SPA 대체 rewrite를 함께 쓰는 구체적 `vercel.json` 예시는 공식 문서에서 찾지 못했다. 배포 미리보기에서 직접 검증한다.
+- Vercel 함수 리전을 Neon 리전(싱가포르)과 맞출 수 있는지 Hobby 설정 화면에서 확인한다.
+
+로컬 개발에서는 Vite 개발 서버가 `/api`를 로컬 Express 프로세스로 프록시한다(STEP 02-2).
+
+## 계층과 T07 확장 지점
+```text
+routes (요청 검증, 응답 형식) → services (규칙·트랜잭션·집계) → repositories (SQL) → db.ts (pg Pool)
+```
+- **모든 DB 접근은 `apps/api/src/repositories/`의 repository 계층 한 곳을 지난다.** routes와 services는 SQL을 쓰지 않고, 화면 코드는 DB 모듈을 import하지 않는다.
+- `apps/api/src/db.ts`가 유일한 pg 연결 지점이다. DATE(OID 1082) 파서를 문자열로 바꾸는 설정도 여기서 한다.
+- **T07 확장 지점**: T06에는 사용자 테이블이 없다. T07에서 로그인을 붙일 때 아래만 바꾸면 된다.
+  1. 인증 미들웨어가 요청에서 사용자 ID를 꺼내 서비스에 넘긴다.
+  2. repository 함수가 공통 인자로 `ownerId`를 받아 모든 SELECT·UPDATE·DELETE의 WHERE에 소유자 조건을 붙인다. 이 조건을 한 군데(repository 공통 헬퍼)에서 만든다.
+  3. 마이그레이션으로 `users` 테이블과 `plans.owner_id`를 추가한다. 하위 테이블(tasks 등)은 plan을 거쳐 소유자를 판정한다. 기존 T06 데이터의 소유자 지정은 별도 데이터 이전으로 처리한다.
+- T06에서는 링크를 아는 누구나 같은 데이터를 본다. 그래서 첫 화면에 공개 안내 문구를 둔다.
+
+## 데이터 모델 요약
+| 테이블 | 역할 | 주요 규칙 |
 |---|---|---|
-|diaries|id, workspace_id, diary_date(DATE), reflection, improvement, revision. workspace_id + diary_date 유일|날짜별 회고와 다음 개선 행동|
-|activities|id, diary_id(FK), plan_text, planned_minutes, do_text, actual_minutes. 분은 nullable 비음수 정수|계획과 대응되는 실행, 계획 없이 발생한 실행도 표현|
+| plans | 계획(기간·우선순위·성공 기준·예상 시간) | end_date ≥ start_date, 분 ≥ 0, current_version |
+| plan_versions | 수정 전 계획 스냅샷 | UNIQUE(plan_id, version_no), UPDATE·DELETE·TRUNCATE 트리거로 거부 |
+| tasks | 할 일 | status는 in_progress/done만, 소프트 삭제(deleted_at), completion_version |
+| execution_logs | 실행 기록 | ended_at > started_at, 0 ≤ actual_minutes ≤ 종료 − 시작(분, 내림). 쉬는 시간을 빼고 기록할 수 있다. 값을 비워 보내면 DB 트리거가 종료 − 시작으로 채운다 |
+| completion_records | 완료 이력(멱등) | UNIQUE(idempotency_key), UNIQUE(task_id, completion_version), 취소는 cancelled_at |
+| reviews | 회고와 개선점 | applied_plan_id ↔ plans.source_review_id로 다음 계획 반영 추적 |
 
-하루에 여러 활동을 기록한다. 계획만 있는 행의 실행 시간은 미입력으로 남긴다. 사용자가 명시한 0분은 유효한 값이다. 계획·실행 시간이 모두 있는 행만 분 단위 차이(실제 − 계획)를 표시하고, 계획 외 실행은 별도로 표시한다. 회고 화면에서 이전 날짜의 개선점을 읽어 다음 계획에 반영할 수 있게 한다.
+"지연"과 "막힘"은 저장하는 상태가 아니라 집계 규칙으로 판정한다. STEP 01 화면의 5개 상태 선택지는 STEP 02-2에서 이 모델에 맞춰 바꾼다.
 
-## API와 일관성
-설계안은 GET /api/diaries/:date로 날짜별 기록을 조회하고 PUT /api/diaries/:date로 해당 날짜의 전체 내용을 저장한다. 서버는 Zod로 실제 달력 날짜, 텍스트 형식과 길이, 시간 범위, 활동 ID 중복과 빈 활동을 검사한다. 구체적 입력 상한은 화면·API에서 같은 계약을 사용한다. 잘못된 요청은 400, 미작성 날짜 조회는 404로 처리한다. UI는 오류 시 편집값을 보존한다.
+## 데이터 규칙
+- 날짜(DATE)는 `'YYYY-MM-DD'` 문자열로 주고받는다. 시각은 timestamptz(UTC)로 저장하고 API는 UTC ISO 8601(`Z`)로 응답한다. 화면이 Asia/Seoul로 바꿔 표시한다.
+- 시간 단위는 분(정수, ≥ 0)이다. 할 일 예상 시간의 NULL은 "미입력"으로 표시하되 집계에서는 0으로 더한다.
+- 회고 집계(C28~C32)는 서버 집계 서비스 한 곳에서만 계산한다. 합계는 `COALESCE(SUM(...), 0)`으로 0을 보장하고, 지연 판정의 오늘은 `(now() AT TIME ZONE 'Asia/Seoul')::date`다. 문장 정의는 DB 계약의 `aggregates`에 있다.
+- 사용자 입력은 텍스트로만 렌더링한다(innerHTML, dangerouslySetInnerHTML 금지). SQL은 항상 매개변수화한다.
 
-날짜별 저장은 하나의 트랜잭션으로 처리한다. 최초 생성은 날짜 유일 제약으로 중복을 막고, 갱신은 revision을 조건으로 적용한다. 버전 충돌은 409로 응답한다. 활동 변경 범위를 현재 다이어리로 제한하고, SQL에는 바인딩 변수를 사용한다. 마이그레이션 파일과 적용 이력을 버전 관리하며 운영 릴리스에서 한 번 적용한다.
+## 환경 분리와 비밀 설정
+| Neon 프로젝트 | 용도 | 연결 문자열 위치 |
+|---|---|---|
+| pds-dev | 개발 | `.env`의 `DATABASE_URL`(direct, 마이그레이션·스키마 테스트), `DATABASE_URL_POOLED`(pooled, 앱) |
+| pds-test | 자동 테스트·XSS 테스트 문자열 | `.env`의 `TEST_DATABASE_URL`(direct, 테스트·마이그레이션), `TEST_DATABASE_URL_POOLED`(pooled) |
+| pds-prod | 운영(실제 데이터) | **Vercel 환경변수에만** 넣는다. `.env`에는 넣지 않는다. 마이그레이션 적용 외의 쓰기는 하지 않는다 |
 
-## T07 확장 경계
-T06은 서버가 고정한 단일 워크스페이스를 사용한다. 공개 시 같은 URL을 사용하는 방문자는 같은 제출 공간에 접근하므로 공개 가능한 기록만 제출한다. 서비스·저장소는 모든 조회와 변경에 서버가 결정한 workspace_id를 전달한다. T07에서 인증 미들웨어와 사용자별 워크스페이스 권한 검사를 이 경계에 추가한다. 기존 기록의 소유자 지정은 별도 데이터 이전으로 처리한다.
-
-## 데이터와 비밀 설정
-개발·제출·테스트는 PostgreSQL 데이터베이스와 자격 증명을 각각 분리한다. 테스트 프로세스에는 TEST_DATABASE_URL만 주입하고 일반 DATABASE_URL로 대체하지 않는다. 테스트 시작 시 전용 DB명과 역할을 확인하고 조건이 맞지 않으면 중단한다. 테스트 역할에는 제출 DB 접근 권한을 부여하지 않는다. 통합·E2E 작업은 실행별 DB 또는 스키마로 격리한다. fixture는 tests/ 안에만 두고 운영 마이그레이션에서 호출하지 않는다.
-
-비밀번호가 든 연결 문자열은 서버 환경변수로만 전달한다. 예외·로그에서 연결 문자열을 숨기고, VITE_ 접두어에는 공개 가능한 값만 둔다. 운영에서 API 재시작·재배포 후에도 같은 외부 DB를 연결한다.
-
-## STEP 01에서 적용한 화면 계약
-
-미리보기의 계획은 여러 할 일을 묶으며 각 할 일에는 날짜, 상태, 예상 시간, 실제 시간, 실행 메모와 막힘 원인이 있다. src/model.ts의 DiaryRepository는 읽기와 저장 경계를 정의한다. src/preview.ts는 메모리 전용 구현이며 STEP 02에서 서버 어댑터를 추가한다. 화면의 일괄 저장 단위를 실제 API로 옮길 때에는 행별 식별자와 revision을 고려한다.
-
-회고는 선택 기간에 해당하는 할 일을 기준으로 계산한다. 시간 차이는 실제 시간 합계에서 예상 시간 합계를 뺀 값이다. 각 합계는 해당 열의 입력된 값만 더한다. 미입력은 null로, 명시적으로 입력한 0분은 0으로 보존한다. 대상이 없으면 집계 결과는 0이다. 이는 STEP 00의 개별 활동에 대한 시간 차이 표시와 별개의 기간 집계 규칙이다.
+- 이름 규칙: 접미사가 없는 이름이 direct, `_POOLED`가 붙은 이름이 pooled(호스트에 `-pooler`)다. 코드에서는 `connectionString(target, "direct" | "pooled")`로 고른다.
+- 앱(서버리스 함수)은 pooled 연결을 쓴다. 마이그레이션과 스키마 테스트는 세션 단위 잠금·트랜잭션을 쓰므로 direct 연결을 쓴다.
+- DB 테스트(`tests/db`)는 시작할 때 테스트 연결 문자열이 개발 DB와 같은 호스트를 가리키면 실행을 거부한다. `TEST_DATABASE_URL`과 `TEST_DATABASE_URL_POOLED`가 서로 다른 엔드포인트를 가리켜도 거부한다.
+- 비밀값은 `.env`(Git 제외)와 Vercel 환경변수에만 둔다. `VITE_` 접두사는 쓰지 않는다. 오류 로그에는 연결 문자열을 넣지 않는다.

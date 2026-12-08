@@ -60,7 +60,12 @@ for (const width of [1440, 768, 390])
         if (id === "overview") {
           await expect(page.locator(".metric")).toHaveCount(5);
           await page.screenshot({
-            path: "docs/screenshots/overview-" + width + "-" + theme + ".png",
+            path:
+              "e2e-artifacts/screenshots/overview-" +
+              width +
+              "-" +
+              theme +
+              ".png",
             animations: "disabled",
           });
         }
