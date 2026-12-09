@@ -45,10 +45,26 @@ export async function get(pool: pg.Pool, id: string) {
   return toDto(row);
 }
 
-/** 다음 계획에 반영할 개선점은 한 줄 이상 필수(C33). */
+/**
+ * 개선점 최대 글자 수. 반영할 때 새 계획의 성공 기준(최대 2000자)으로 넘어가므로 그 한도 이하로 둔다.
+ * 원문(카드 4) "개선점 한 줄"에 맞춰 짧은 한 줄로 제한한다.
+ */
+export const IMPROVEMENT_MAX = 300;
+
+/** 다음 계획에 반영할 개선점은 필수(C33). */
 function assertImprovement(f: { improvement: string | null }) {
   if (!f.improvement || !f.improvement.trim()) {
-    throw badRequest("improvement_required", "다음 계획에 반영할 개선점을 한 줄 이상 적으세요.");
+    throw badRequest("improvement_required", "다음 계획에 반영할 개선점을 한 줄로 적으세요.");
+  }
+}
+
+/**
+ * 새로 입력한 개선점은 한 줄이어야 한다(줄바꿈이 있으면 저장 거부).
+ * 입력에 개선점이 없을 때(다른 칸만 수정)는 검사하지 않는다: 규칙 이전에 저장된 여러 줄 개선점도 다른 칸은 고칠 수 있다.
+ */
+function assertSingleLine(improvement: string | null | undefined) {
+  if (improvement && /[\r\n\u2028\u2029]/.test(improvement)) {
+    throw badRequest("improvement_single_line", "개선점은 한 줄로 적으세요. 줄바꿈은 넣을 수 없습니다.");
   }
 }
 
@@ -56,6 +72,7 @@ export async function create(pool: pg.Pool, planId: string, input: ReviewFields)
   await requirePlan(pool, planId);
   assertPeriod(input);
   assertImprovement(input);
+  assertSingleLine(input.improvement);
   return toDto(await repo.insert(pool, planId, input));
 }
 
@@ -74,6 +91,7 @@ export async function update(pool: pg.Pool, id: string, input: Partial<ReviewFie
   };
   assertPeriod(next);
   assertImprovement(next);
+  assertSingleLine(input.improvement);
   return toDto(await repo.update(pool, id, next));
 }
 
@@ -245,6 +263,7 @@ export async function applyToNextPlan(pool: pg.Pool, reviewId: string, input: Pl
         appliedPlanId: review.applied_plan_id,
       });
     }
+    // 규칙 이전에 저장된 여러 줄·긴 개선점도 반영은 거부하지 않는다(필수 여부만 본다).
     assertImprovement(review);
     const plan = await plans.insert(client, input, review.id);
     await plans.appendVersion(client, plan.id, "회고 개선점 반영으로 생성");

@@ -263,23 +263,61 @@ describe("다음 계획 반영(C33)", () => {
     expect((await get(`/api/reviews/${r.id}`)).appliedPlanId).toBeNull();
   });
 
-  it("개선점은 한 줄 이상 필수: 회고 생성·수정에서 비우면 400", async () => {
+  it("개선점은 필수: 회고 생성·수정에서 비우면 400", async () => {
     const plan = await createPlan(ctx);
     expect((await review(plan.id, null)).body.error.code).toBe("improvement_required");
     const r = (await review(plan.id)).body;
     const patched = await api(ctx).patch(`/api/reviews/${r.id}`).send({ improvement: "" });
     expect(patched.status).toBe(400);
     expect(patched.body.error.code).toBe("improvement_required");
-    // 빈 줄·공백만 있는 여러 줄도 "한 줄 이상"이 아니다
+    // 빈 줄·공백만 있는 입력도 비어 있는 것으로 본다
     expect((await review(plan.id, "\n  \n\t")).body.error.code).toBe("improvement_required");
   });
 
-  it("개선점이 여러 줄이면 줄바꿈 그대로 저장하고, 반영 화면 기본값처럼 성공 기준으로 넘기면 그대로 들어간다", async () => {
+  it("개선점은 한 줄: 줄바꿈(LF·CRLF·CR·줄 구분자)이 있으면 생성·수정 모두 400, 앞뒤 공백만 정리해 저장", async () => {
     const plan = await createPlan(ctx);
-    const r = (await review(plan.id, "  첫째 줄\n둘째 줄  ")).body;
-    expect(r.improvement).toBe("첫째 줄\n둘째 줄"); // 앞뒤 공백만 정리, 가운데 줄바꿈 유지
-    const res = await api(ctx).post(`/api/reviews/${r.id}/apply`).send({ ...nextPlan, successCriteria: r.improvement });
-    expect(res.status).toBe(201);
-    expect(res.body.plan.successCriteria).toBe("첫째 줄\n둘째 줄");
+    for (const text of ["첫째 줄\n둘째 줄", "첫째 줄\r\n둘째 줄", "첫째 줄\r둘째 줄", "첫째 줄" + String.fromCharCode(0x2028) + "둘째 줄"]) {
+      const res = await review(plan.id, text);
+      expect(res.status, JSON.stringify(text)).toBe(400);
+      expect(res.body.error.code).toBe("improvement_single_line");
+      expect(leaksInternals(res.body)).toBe(false);
+    }
+    const r = (await review(plan.id, "  검토 시간을 먼저 잡는다  ")).body;
+    expect(r.improvement).toBe("검토 시간을 먼저 잡는다");
+    const patched = await api(ctx).patch(`/api/reviews/${r.id}`).send({ improvement: "a\nb" });
+    expect(patched.status).toBe(400);
+    expect(patched.body.error.code).toBe("improvement_single_line");
+    expect((await get(`/api/reviews/${r.id}`)).improvement).toBe("검토 시간을 먼저 잡는다");
+    const { rows } = await ctx.pool.query("SELECT count(*)::int AS n FROM reviews WHERE plan_id = $1", [plan.id]);
+    expect(rows[0].n).toBe(1); // 거부된 입력은 저장되지 않았다
+  });
+
+  it("개선점 한도: 300자는 저장, 301자는 400(성공 기준 한도 2000자 이하)", async () => {
+    const plan = await createPlan(ctx);
+    expect((await review(plan.id, "가".repeat(300))).status).toBe(201);
+    const over = await review(plan.id, "가".repeat(301));
+    expect(over.status).toBe(400);
+    expect(over.body.error.code).toBe("invalid_request");
+    expect(over.body.error.message).toContain("300자");
+  });
+
+  it("규칙 이전에 저장된 여러 줄·긴 개선점: 다른 칸 수정은 그대로 되고, 반영도 거부하지 않는다", async () => {
+    const plan = await createPlan(ctx);
+    // 새 규칙 전 데이터를 흉내 낸다(pds-test에 직접 저장). API로는 이제 만들 수 없다.
+    const legacy = "첫째 줄\n둘째 줄\n" + "나".repeat(400);
+    const { rows } = await ctx.pool.query(
+      `INSERT INTO reviews (plan_id, period_start, period_end, improvement) VALUES ($1, '2026-12-01', '2026-12-31', $2) RETURNING id`,
+      [plan.id, legacy],
+    );
+    const id = rows[0].id as string;
+    const patched = await api(ctx).patch(`/api/reviews/${id}`).send({ gapNote: "메모" });
+    expect(patched.status, JSON.stringify(patched.body)).toBe(200);
+    expect(patched.body.improvement).toBe(legacy);
+    // 반영 화면은 줄바꿈을 공백으로 바꾸고 300자로 잘라 성공 기준에 넣는다. 서버는 그 값으로 계획을 만든다.
+    const oneLine = ("첫째 줄 둘째 줄 " + "나".repeat(400)).slice(0, 300);
+    const res = await api(ctx).post(`/api/reviews/${id}/apply`).send({ ...nextPlan, successCriteria: oneLine });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body.plan.successCriteria).toBe(oneLine);
+    expect(res.body.review.appliedPlanId).toBe(res.body.plan.id);
   });
 });

@@ -6,6 +6,8 @@ import * as service from "../services/reviews.ts";
 import { calendarDate, minutes, optionalText, priority, requiredText, uuid } from "../validation.ts";
 
 const text = (label: string) => optionalText(label, 4000);
+// 개선점은 한 줄, 최대 service.IMPROVEMENT_MAX자(성공 기준 한도 2000자 이하). 줄바꿈 검사는 서비스에서 한다.
+const improvement = () => optionalText("다음 계획에 반영할 개선점", service.IMPROVEMENT_MAX);
 
 const createBody = z
   .object({
@@ -15,7 +17,7 @@ const createBody = z
     toImprove: text("개선할 점").default(null),
     gapNote: text("차이 메모").default(null),
     blockerNote: text("막힘 메모").default(null),
-    improvement: text("다음 개선점").default(null),
+    improvement: improvement().default(null),
   })
   .strict();
 
@@ -27,7 +29,7 @@ const updateBody = z
     toImprove: text("개선할 점").optional(),
     gapNote: text("차이 메모").optional(),
     blockerNote: text("막힘 메모").optional(),
-    improvement: text("다음 개선점").optional(),
+    improvement: improvement().optional(),
   })
   .strict();
 

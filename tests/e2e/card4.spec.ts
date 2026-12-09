@@ -153,7 +153,12 @@ test("카드 4: 회고 작성(현재 집계 표시) → 다음 계획에 반영 
   // 개선점을 비우면 저장되지 않는다(필수)
   await dialog.getByRole("button", { name: "회고 저장" }).click();
   await expect(dialog).toBeVisible();
-  await dialog.getByLabel("다음 계획에 반영할 개선점").fill("E2E 개선점: 검토 시간을 먼저 잡는다");
+  // 개선점은 한 줄 입력칸(최대 300자). 여러 줄을 붙여 넣어도 칸에는 한 줄만 들어간다.
+  const improvementInput = dialog.getByLabel("다음 계획에 반영할 개선점");
+  await expect(improvementInput).toHaveJSProperty("tagName", "INPUT");
+  await expect(improvementInput).toHaveAttribute("type", "text");
+  await expect(improvementInput).toHaveAttribute("maxlength", "300");
+  await improvementInput.fill("E2E 개선점: 검토 시간을 먼저 잡는다");
   await dialog.getByRole("button", { name: "회고 저장" }).click();
   await expect(dialog).toHaveCount(0);
 
@@ -207,4 +212,31 @@ test("카드 4: 회고 작성(현재 집계 표시) → 다음 계획에 반영 
   expect(again.status()).toBe(409);
   await review.getByTestId("applied-plan-link").click();
   await expect(page.getByRole("dialog", { name: nextTitle })).toBeVisible();
+});
+
+test("카드 4: 규칙 이전에 저장된 여러 줄·긴 개선점은 반영할 때 거부하지 않고 한 줄·300자로 정리해 넘긴다", async ({ page, seed, db }) => {
+  const plan = await seed.plan({ title: unique("이전 규칙") });
+  // 새 규칙 전 데이터를 흉내 낸다(pds-test에 직접 저장). 화면·API로는 이제 만들 수 없다.
+  const legacy = "  첫째 줄  \r\n\r\n둘째 줄\n" + "다".repeat(400);
+  const { rows } = await db.query(
+    "INSERT INTO reviews (plan_id, period_start, period_end, improvement) VALUES ($1, '2026-12-01', '2026-12-31', $2) RETURNING id",
+    [plan.id, legacy],
+  );
+  const expected = ("첫째 줄 둘째 줄 " + "다".repeat(400)).slice(0, 300);
+
+  await page.goto(`/?plan=${plan.id}#see`);
+  await settled(page);
+  await page.locator(".reviewitem").getByRole("button", { name: "다음 계획에 반영" }).click();
+  const apply = page.getByRole("dialog", { name: "다음 계획에 반영" });
+  await expect(apply.getByTestId("apply-improvement").locator("b")).toHaveText(expected);
+  await expect(apply.getByTestId("apply-adjusted")).toBeVisible();
+  await expect(apply.getByLabel("성공 기준")).toHaveValue(expected);
+  await apply.getByRole("button", { name: "새 계획 저장" }).click();
+  await expect(page.getByRole("dialog").getByTestId("source-review")).toBeVisible();
+
+  const saved = await db.query(
+    "SELECT p.success_criteria, r.improvement, r.applied_plan_id = p.id AS linked FROM reviews r JOIN plans p ON p.source_review_id = r.id WHERE r.id = $1",
+    [rows[0].id],
+  );
+  expect(saved.rows).toEqual([{ success_criteria: expected, improvement: legacy, linked: true }]);
 });

@@ -48,7 +48,7 @@ STEP 02-B 결과(2026-12-09, 운영 https://t06-pds-loop.vercel.app):
 | `GET` · `POST /api/tasks/:taskId/execution-logs` | 실행 기록 목록 · 생성 |
 | `GET /api/plans/:planId/execution-logs` | 계획 단위 실행 기록 목록(STEP 03). 삭제한 할 일의 기록은 뺀다. 항목마다 `taskId`, `taskTitle`을 함께 준다(실행 기록 ↔ 할 일 양방향 이동). 정렬: 시작 시각 → 생성 시각 → ID. 없는 계획 404 |
 | `PATCH /api/execution-logs/:id` · `POST /api/execution-logs/:id/revert-auto` | 수정(실제 시간을 보내면 항상 직접 입력) · 자동 계산으로 되돌리기 |
-| `GET` · `POST /api/plans/:planId/reviews` | 회고 목록(기간 시작일 내림차순) · 생성(02-2b). 개선점(`improvement`)은 필수(STEP 04, 비우면 400 `improvement_required`) |
+| `GET` · `POST /api/plans/:planId/reviews` | 회고 목록(기간 시작일 내림차순) · 생성(02-2b). 개선점(`improvement`)은 필수·한 줄·300자 이내(STEP 04. 비우면 400 `improvement_required`, 줄바꿈이 있으면 400 `improvement_single_line`, 길면 400). 규칙 이전의 여러 줄 개선점은 다른 칸 수정·반영을 막지 않고, 반영 화면이 한 줄·300자로 정리해 성공 기준에 넣는다 |
 | `GET` · `PATCH /api/reviews/:id` | 회고 상세 · 수정 |
 | `GET /api/plans/:id/review-summary` | 회고 집계(C28~C32, 02-2b). 쿼리 매개변수 없음(보내면 400). 응답: `planIds`, `today`, `taskCount`, `completedCount`, `lateCount`, `blockedCount`, `expectedMinutes`, `actualMinutes`, `differenceMinutes`, `completionRate`(STEP 04, 완료 ÷ 계획 수 × 100 소수 첫째 자리, 계획 수 0이면 0) |
 | `GET /api/review-summary?from=&to=` | 기간별 회고(STEP 04). 기간과 하루라도 겹치는 계획(`start_date <= to AND end_date >= from`, 보관 포함)의 할 일 전체를 같은 함수로 집계. 응답에 `kind`, `from`, `to`, `plans` 추가. from·to 필수(없으면 400 `period_required`, 순서가 틀리면 `invalid_period`) |

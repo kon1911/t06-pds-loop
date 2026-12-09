@@ -180,7 +180,7 @@
         "applied_plan_id IS NULL OR applied_plan_id <> plan_id"
       ],
       "triggers": ["reviews_touch_updated_at"],
-      "rule": "개선점을 다음 계획에 반영하면 reviews.applied_plan_id와 plans.source_review_id로 양방향 연결한다(C33)"
+      "rule": "개선점을 다음 계획에 반영하면 reviews.applied_plan_id와 plans.source_review_id로 양방향 연결한다(C33). 개선점은 API에서 필수·한 줄(줄바꿈 거부)·300자 이내로 검사한다(DB 제약 없음, 규칙 이전의 여러 줄 값은 그대로 둔다)"
     }
   },
   "aggregates": {

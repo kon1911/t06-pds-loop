@@ -33,6 +33,7 @@ import type { Shared } from "./main";
 import { PlanFields, PlanPicker, readPlan } from "./Plans";
 import { formatSeoul } from "./time";
 import { Loaded, Modal, SaveError, formReader, useLoad } from "./ui";
+import { IMPROVEMENT_MAX, toOneLine } from "./oneLine";
 import { readParam, writeParams } from "./urlState";
 
 const signed = (n: number) => (n > 0 ? "+" + n : String(n));
@@ -586,7 +587,16 @@ function ReviewForm({
         {text("toImprove", "아쉬운 점")}
         {text("gapNote", "계획과 실제의 차이")}
         {text("blockerNote", "막힘 원인")}
-        {text("improvement", "다음 계획에 반영할 개선점 (필수, 한 줄 이상)")}
+        <label>
+          다음 계획에 반영할 개선점 (필수, 한 줄, {IMPROVEMENT_MAX}자 이내)
+          <input
+            type="text"
+            name="improvement"
+            required
+            maxLength={IMPROVEMENT_MAX}
+            defaultValue={review?.improvement ? toOneLine(review.improvement) : ""}
+          />
+        </label>
         <SaveError message={error} />
         <button className="primary" type="submit" disabled={busy}>
           회고 저장
@@ -611,6 +621,9 @@ function ApplyForm({ review, plan, close, applied }: { review: Review; plan: Pla
   const [busy, setBusy] = useState(false);
   const length = Math.round((Date.parse(plan.endDate) - Date.parse(plan.startDate)) / 86_400_000);
   const start = addDays(plan.endDate, 1);
+  // 규칙 이전에 여러 줄·긴 글로 저장된 개선점도 거부하지 않고, 줄바꿈을 공백으로 바꾸고 한도에 맞춰 잘라 넘긴다.
+  const improvement = toOneLine(review.improvement ?? "", IMPROVEMENT_MAX);
+  const adjusted = improvement !== (review.improvement ?? "");
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setBusy(true);
@@ -627,8 +640,13 @@ function ApplyForm({ review, plan, close, applied }: { review: Review; plan: Pla
   return (
     <Modal title="다음 계획에 반영" label="IMPROVE" onClose={close}>
       <p className="applynote" data-testid="apply-improvement">
-        반영할 개선점: <b>{review.improvement}</b>
+        반영할 개선점: <b>{improvement}</b>
       </p>
+      {adjusted && (
+        <p className="hint" data-testid="apply-adjusted">
+          이전 규칙으로 저장된 개선점이라 줄바꿈을 공백으로 바꾸고 {IMPROVEMENT_MAX}자에 맞춰 정리해 넣었습니다. 원래 글은 회고에 그대로 있습니다.
+        </p>
+      )}
       <p className="hint">아래 내용을 검토하고 저장해야 새 계획이 만들어집니다. 성공 기준에 개선점을 채워 두었습니다.</p>
       <form onSubmit={submit}>
         <PlanFields
@@ -638,7 +656,7 @@ function ApplyForm({ review, plan, close, applied }: { review: Review; plan: Pla
             endDate: addDays(start, Math.max(0, length)),
             priority: plan.priority,
             estimatedMinutes: plan.estimatedMinutes,
-            successCriteria: review.improvement,
+            successCriteria: improvement,
           }}
         />
         <SaveError message={error} />
