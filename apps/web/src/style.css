@@ -1617,3 +1617,7 @@ button.metric:hover {
 .reviewitem.highlight {
   padding: 10px 14px;
 }
+/* 회고 항목은 사용자가 쓴 줄바꿈을 그대로 보여 준다(개선점 여러 줄) */
+.reviewitem p {
+  white-space: pre-wrap;
+}

@@ -270,5 +270,16 @@ describe("다음 계획 반영(C33)", () => {
     const patched = await api(ctx).patch(`/api/reviews/${r.id}`).send({ improvement: "" });
     expect(patched.status).toBe(400);
     expect(patched.body.error.code).toBe("improvement_required");
+    // 빈 줄·공백만 있는 여러 줄도 "한 줄 이상"이 아니다
+    expect((await review(plan.id, "\n  \n\t")).body.error.code).toBe("improvement_required");
+  });
+
+  it("개선점이 여러 줄이면 줄바꿈 그대로 저장하고, 반영 화면 기본값처럼 성공 기준으로 넘기면 그대로 들어간다", async () => {
+    const plan = await createPlan(ctx);
+    const r = (await review(plan.id, "  첫째 줄\n둘째 줄  ")).body;
+    expect(r.improvement).toBe("첫째 줄\n둘째 줄"); // 앞뒤 공백만 정리, 가운데 줄바꿈 유지
+    const res = await api(ctx).post(`/api/reviews/${r.id}/apply`).send({ ...nextPlan, successCriteria: r.improvement });
+    expect(res.status).toBe(201);
+    expect(res.body.plan.successCriteria).toBe("첫째 줄\n둘째 줄");
   });
 });

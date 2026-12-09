@@ -184,6 +184,14 @@ describe("회고 집계(C28~C32)", () => {
     await complete(due8.id);
     s = await summary(plan.id);
     expect(s).toMatchObject({ lateCount: 1, completedCount: 2, taskCount: 4 });
+    // 근거 목록에서도 중복이 없다: 완료 목록과 지연 목록이 겹치지 않고, 상태별 분포의 합 = 계획 수
+    const ids = async (m: string) =>
+      ((await api(ctx).get(`/api/plans/${plan.id}/review-evidence/${m}`)).body.items as { id: string }[]).map((i) => i.id);
+    const [doneIds, lateIds] = [await ids("completed"), await ids("late")];
+    expect(doneIds.sort()).toEqual([doneLate.id, due8.id].sort());
+    expect(lateIds.filter((id) => doneIds.includes(id))).toEqual([]);
+    const charts = (await api(ctx).get(`/api/plans/${plan.id}/review-charts`)).body;
+    expect(charts.status).toEqual({ done: 2, late: 1, inProgress: 1 });
   });
 
   it("from·to 등 쿼리 매개변수를 보내면 무시하지 않고 400, 없는 계획은 404", async () => {
