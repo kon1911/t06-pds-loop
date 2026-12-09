@@ -5,7 +5,7 @@ import { expect, test, unique } from "./fixtures.ts";
 
 const shot = (name: string) => "e2e-artifacts/cards/" + name + ".png";
 // 증거 화면의 날짜 입력 칸이 한국어 형식으로 보이도록 한다(서버로 보내는 값은 형식과 무관하게 YYYY-MM-DD).
-test.use({ locale: "ko-KR" });
+test.use({ locale: "ko-KR", launchOptions: { args: ["--lang=ko-KR"] } });
 
 async function openDo(page: Page, planId: string) {
   await page.goto("/#do");
@@ -87,23 +87,27 @@ test("카드 2: 정렬 기준·방향·보조 기준 글자 표시, 복합 필�
   // 같은 마감일(12-10)은 등록순, 마감 없음은 맨 뒤
   await expect.poll(() => rowTitles(page)).toEqual(["나 회의록", "다 자료 조사", "마 끝난 회의", "가 회의 준비", "라 마감 없음"]);
 
-  // 복합 필터: 진행 중 + 높음 + 태그 '회의' + 마감 12-01~12-31 → 화면 = 같은 조건의 API 결과
+  // 검색 + 복합 필터: 검색 '회의' + 진행 중 + 높음 + 태그 '회의' + 마감 12-01~12-31 → 화면 = 같은 조건의 API 결과
+  await page.getByLabel("할 일 검색").fill("회의");
   await page.getByLabel("상태 필터").selectOption("in_progress");
   await page.getByLabel("우선순위 필터").selectOption("high");
   await page.getByLabel("태그 필터").fill("회의");
   await page.getByLabel("마감일 시작").fill("2026-12-01");
   await page.getByLabel("마감일 끝").fill("2026-12-31");
   const api = await seed.get<{ items: { title: string }[] }>(
-    `/plans/${plan.id}/tasks?status=in_progress&priority=high&tag=${encodeURIComponent("회의")}&due_from=2026-12-01&due_to=2026-12-31&sort=due_date&dir=desc`,
+    `/plans/${plan.id}/tasks?q=${encodeURIComponent("회의")}&status=in_progress&priority=high&tag=${encodeURIComponent("회의")}&due_from=2026-12-01&due_to=2026-12-31&sort=due_date&dir=desc`,
   );
   expect(api.items.map((i) => i.title)).toEqual(["나 회의록", "가 회의 준비"]);
   await expect.poll(() => rowTitles(page)).toEqual(["나 회의록", "가 회의 준비"]);
-  await page.screenshot({ path: shot("card2-sort-filter"), fullPage: true, animations: "disabled" });
+  await expect(page.getByLabel("할 일 검색")).toHaveValue("회의");
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.screenshot({ path: shot("card2-search-filter-sort"), fullPage: true, animations: "disabled" });
 
   // 새로고침해도 URL 쿼리로 계획·검색·필터·정렬이 그대로
   const url = new URL(page.url());
   expect(Object.fromEntries(url.searchParams)).toMatchObject({
     plan: plan.id,
+    q: "회의",
     status: "in_progress",
     priority: "high",
     tag: "회의",
@@ -114,6 +118,7 @@ test("카드 2: 정렬 기준·방향·보조 기준 글자 표시, 복합 필�
   });
   await page.reload();
   await expect(page.getByLabel("대상 계획")).toHaveValue(plan.id);
+  await expect(page.getByLabel("할 일 검색")).toHaveValue("회의");
   await expect(page.getByLabel("상태 필터")).toHaveValue("in_progress");
   await expect(page.getByLabel("우선순위 필터")).toHaveValue("high");
   await expect(page.getByLabel("태그 필터")).toHaveValue("회의");
@@ -140,6 +145,73 @@ test("카드 2: 정렬 기준·방향·보조 기준 글자 표시, 복합 필�
   await expect(page.getByRole("button", { name: "필터 초기화" })).toBeDisabled();
   const cleared = new URL(page.url()).searchParams;
   expect(["q", "status", "priority", "tag", "due_from", "due_to"].filter((k) => cleared.has(k))).toEqual([]);
+});
+
+test("카드 2: 할 일 생성·수정·완료·완료 취소·삭제 결과 화면(각 단계 화면 = DB = 서버 집계)", async ({ page, seed, db }) => {
+  const plan = await seed.plan();
+  await seed.task(plan.id, { title: "기존 할 일" });
+  await openDo(page, plan.id);
+  const strip = page.getByTestId("task-summary");
+  const row = (title: string) => page.locator(".taskrow", { hasText: title });
+  // 결과 화면은 대화상자를 닫은 목록 상태로 찍는다(수정 저장 뒤에는 상세가 열린 채 남는다).
+  const snap = async (name: string) => {
+    if (await page.getByRole("dialog").count()) await page.getByRole("dialog").getByLabel("닫기", { exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.screenshot({ path: shot(name), animations: "disabled" });
+  };
+  const dbRow = async () =>
+    (await db.query("SELECT title, status, due_date, priority, tags, estimated_minutes, deleted_at FROM tasks WHERE plan_id = $1 AND title LIKE '보고서%'", [plan.id])).rows[0];
+
+  // 생성
+  await page.getByRole("button", { name: "할 일 추가" }).click();
+  const form = page.getByRole("dialog");
+  await form.getByLabel("제목", { exact: true }).fill("보고서 초안");
+  await form.getByLabel("마감일").fill("2026-12-12");
+  await form.getByLabel("우선순위").selectOption("high");
+  const tag = form.getByLabel("태그 (Enter 또는 쉼표로 추가)");
+  await tag.fill("문서");
+  await tag.press("Enter");
+  await form.getByLabel("예상 시간 (분)").fill("60");
+  await form.getByRole("button", { name: "할 일 저장" }).click();
+  await expect(row("보고서 초안")).toContainText("마감 2026-12-12");
+  await expect(row("보고서 초안").locator(".status")).toHaveText("진행 중");
+  await expect(strip.locator('[data-metric="계획 수"]')).toHaveText("2개");
+  expect(await dbRow()).toMatchObject({ title: "보고서 초안", status: "in_progress", due_date: "2026-12-12", priority: "high", tags: ["문서"], estimated_minutes: 60 });
+  await snap("card2-crud-1-created");
+
+  // 수정
+  await page.locator(".taskopen", { hasText: "보고서 초안" }).click();
+  await page.getByRole("dialog").getByLabel("제목", { exact: true }).fill("보고서 최종본");
+  await page.getByRole("dialog").getByLabel("예상 시간 (분)").fill("90");
+  await page.getByRole("dialog").getByRole("button", { name: "할 일 저장" }).click();
+  await expect(row("보고서 최종본")).toContainText("예상 90분");
+  await expect(row("보고서 초안")).toHaveCount(0);
+  expect(await dbRow()).toMatchObject({ title: "보고서 최종본", estimated_minutes: 90 });
+  await snap("card2-crud-2-edited");
+
+  // 완료
+  await page.getByRole("button", { name: "완료: 보고서 최종본" }).click();
+  await expect(row("보고서 최종본").locator(".status")).toHaveText("완료");
+  await expect(strip.locator('[data-metric="완료"]')).toHaveText("1개");
+  expect(await dbRow()).toMatchObject({ status: "done" });
+  await snap("card2-crud-3-completed");
+
+  // 완료 취소
+  await page.getByRole("button", { name: "완료 취소: 보고서 최종본" }).click();
+  await expect(row("보고서 최종본").locator(".status")).toHaveText("진행 중");
+  await expect(strip.locator('[data-metric="완료"]')).toHaveText("0개");
+  expect(await dbRow()).toMatchObject({ status: "in_progress" });
+  await snap("card2-crud-4-uncompleted");
+
+  // 삭제(확인 대화상자 → 목록에서 사라지고 계획 수 2 → 1, DB는 소프트 삭제)
+  await page.locator(".taskopen", { hasText: "보고서 최종본" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "삭제", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "삭제 확인" }).click();
+  await expect(row("보고서 최종본")).toHaveCount(0);
+  await expect(strip.locator('[data-metric="계획 수"]')).toHaveText("1개");
+  expect((await dbRow()).deleted_at).not.toBeNull();
+  await snap("card2-crud-5-deleted");
 });
 
 test("카드 2: 여러 태그 입력(추가·삭제)과 삭제 확인 대화상자", async ({ page, seed, db }) => {
@@ -241,6 +313,14 @@ test("카드 3: 완료 버튼 두 번 클릭 → 화면에서 완료 기록 1건
   const strip = page.getByTestId("task-summary");
   await expect(strip.locator('[data-metric="완료"]')).toHaveText("0개");
   await expect(strip.locator('[data-metric="계획 수"]')).toHaveText("2개");
+  // 누르기 전: 할 일 상세의 유효 완료 기록 0건, 목록 위 서버 집계 완료 0개
+  await page.locator(".taskopen", { hasText: "두 번 누르기" }).click();
+  const before = page.getByRole("dialog").getByTestId("completion-records");
+  await expect(before.locator('[data-count="active"]')).toHaveText("0건");
+  await page.getByRole("dialog").screenshot({ path: shot("card3-completion-before-records"), animations: "disabled" });
+  await page.getByRole("dialog").getByLabel("닫기", { exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.screenshot({ path: shot("card3-completion-before-summary"), animations: "disabled" });
 
   await page.getByRole("button", { name: "완료: 두 번 누르기" }).dblclick();
   await expect(page.locator(".taskrow", { hasText: "두 번 누르기" }).locator(".status")).toHaveText("완료");
@@ -250,7 +330,7 @@ test("카드 3: 완료 버튼 두 번 클릭 → 화면에서 완료 기록 1건
   const records = page.getByRole("dialog").getByTestId("completion-records");
   await expect(records.locator('[data-count="active"]')).toHaveText("1건");
   await expect(records.locator('[data-count="cancelled"]')).toHaveText("0건");
-  await page.getByRole("dialog").screenshot({ path: shot("card3-completion-once"), animations: "disabled" });
+  await page.getByRole("dialog").screenshot({ path: shot("card3-completion-after-records"), animations: "disabled" });
 
   // 화면 값 = DB 값 = 서버 집계
   const { rows } = await db.query("SELECT count(*)::int AS n FROM completion_records WHERE task_id = $1", [task.id]);
@@ -258,5 +338,5 @@ test("카드 3: 완료 버튼 두 번 클릭 → 화면에서 완료 기록 1건
   const summary = await seed.get<{ completedCount: number }>(`/plans/${plan.id}/review-summary`);
   expect(summary.completedCount).toBe(1);
   await page.getByRole("dialog").getByLabel("닫기", { exact: true }).click();
-  await page.screenshot({ path: shot("card3-completion-summary"), animations: "disabled" });
+  await page.screenshot({ path: shot("card3-completion-after-summary"), animations: "disabled" });
 });
