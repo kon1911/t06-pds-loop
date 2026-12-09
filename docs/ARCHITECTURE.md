@@ -16,15 +16,18 @@
 - [Vite on Vercel](https://vercel.com/docs/frameworks/frontend/vite): SPA는 `vercel.json` rewrite로 `/index.html`에 연결한다.
 - 이점: 정적 파일 요청이 함수 호출 수와 CPU 시간을 쓰지 않는다. Hobby 무료 한도([Hobby 플랜](https://vercel.com/docs/plans/hobby): 월 함수 호출 100만 회, Active CPU 4시간 등)를 API 요청에만 쓰게 된다.
 
-STEP 02-B에서 확인할 것:
-- `/api/*` rewrite와 SPA 대체 rewrite를 함께 쓰는 구체적 `vercel.json` 예시는 공식 문서에서 찾지 못했다. 배포 미리보기에서 직접 검증한다.
-- Vercel 함수 리전을 Neon 리전(싱가포르)과 맞출 수 있는지 Hobby 설정 화면에서 확인한다.
+STEP 02-B 결과(2026-12-09, 운영 https://t06-pds-loop.vercel.app):
+- 함수 진입점: `api/index.js`(JS) → `apps/api/src/vercel.ts`(TS, Node 24 타입 제거로 실행) → 같은 `createApp`. `.ts` 파일은 `vercel.json`의 `functions.includeFiles`로 함수에 넣고, 런타임 패키지는 `api/index.js`의 정적 import로 의존성 추적에 걸리게 했다. 시작 실패(환경변수 누락 등) 시 내부 정보 없는 503.
+- `vercel.json` rewrite: `/api/(.*)` → `/api?__path=$1`(함수 안에서 `vercelUrl.ts`의 `restoreUrl`이 원래 경로로 복원하고 `__path`를 지운다), 그 밖의 경로 → `/index.html`. 실제 파일(`/assets/*`)은 Vercel 규칙상 rewrite보다 먼저 제공된다. 공개 URL에서 `/plan`·`/see`·`/some/deep/path` 직접 열기·새로고침 200 확인.
+- 함수 지역: `"regions": ["sin1"]`(Hobby는 지역 1개 지정 가능, Vercel 문서). 응답 헤더 `x-vercel-id: icn1::sin1::…`로 서울 엣지 → 싱가포르 함수 실행을 확인했다. Neon(싱가포르)과 같은 지역이다.
+- Node: `package.json` `engines.node` = `24.x`(대시보드 설정보다 우선). 로컬은 Node 26이라 pnpm이 경고만 낸다.
+- 배포 커밋 확인: 빌드 시 `VERCEL_GIT_COMMIT_SHA`를 `index.html`의 `<meta name="pds-commit">`에 넣는다(로컬 빌드는 `local`).
 
 로컬 개발에서는 Vite 개발 서버가 `/api`를 로컬 Express 프로세스(`pnpm run dev:api`, 기본 3000번, `API_PORT`로 변경)로 프록시한다(`vite.config.ts`, STEP 02-2a). `vite.config.ts`는 `envDir: false`로 루트 `.env`(서버 비밀값)를 브라우저 빌드에서 읽지 않는다.
 
 ## API 서버 기반(STEP 02-2a)
-- 진입점: `apps/api/src/app.ts`의 `createApp(pool, { now })`. 로컬 실행은 `apps/api/src/server.ts`이고, Vercel 함수 진입점은 STEP 02-B에서 같은 `createApp`을 감싼다.
-- 연결: 앱은 pooled 연결(`DATABASE_URL_POOLED`)을 쓴다. 서버리스에 맞춰 Pool을 작게 둔다: `max 5`, `idleTimeoutMillis 10초`, `connectionTimeoutMillis 10초`, `allowExitOnIdle`. Pool `error` 이벤트는 메시지만 기록한다(연결 문자열 미출력). Vercel의 `attachDatabasePool` 적용 여부는 STEP 02-B에서 확인한다.
+- 진입점: `apps/api/src/app.ts`의 `createApp(pool, { now })`. 로컬 실행은 `apps/api/src/server.ts`, Vercel 함수는 `api/index.js` → `apps/api/src/vercel.ts`가 같은 `createApp`을 감싼다(STEP 02-B).
+- 연결: 앱은 pooled 연결(`DATABASE_URL_POOLED`)을 쓴다. 서버리스에 맞춰 Pool을 작게 둔다: `max 5`, `idleTimeoutMillis 10초`, `connectionTimeoutMillis 10초`, `allowExitOnIdle`. Pool `error` 이벤트는 메시지만 기록한다(연결 문자열 미출력). Vercel 함수에서는 Pool 생성 직후 `@vercel/functions`의 `attachDatabasePool(pool)`을 호출한다(Fluid compute에서 함수가 멈추기 전 유휴 연결 정리, STEP 02-B).
 - SSL: Neon 문서는 `sslmode=verify-full`을 권장한다. pg 8은 `require`·`prefer`·`verify-ca`를 verify-full처럼 다루면서 경고를 낸다. `db.ts`의 `normalizeSslMode()`가 연결 직전에 이 값들을 `verify-full`로 바꾼다. `.env` 값은 바꾸지 않는다. 경고 0건.
 - 보안 헤더: `helmet`, `x-powered-by` 제거. JSON 본문 최대 100kb(초과 413).
 - 오류 형식: 모든 오류는 `{ "error": { "code", "message", "details"? } }`. 400(입력 검증 `invalid_request`, `invalid_json` 등), 404, 409(`version_conflict`), 413, 422(`idempotency_key_reused`), 500(`internal`). 응답에 스택·파일 경로·SQL·제약 이름을 넣지 않고, 500 로그에는 오류 이름만 남긴다.

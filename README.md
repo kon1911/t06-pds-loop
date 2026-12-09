@@ -6,8 +6,18 @@ T06 Plan-Do-See 다이어리 1은 같은 날짜의 계획과 실제 행동을 �
 ## 현재 단계
 - STEP 01: Overview, Plan, Do, See, Export 화면 골격(미리보기 데이터)을 만들었다.
 - STEP 02-1: DB 계약을 확정하고 pds-dev·pds-test에 마이그레이션을 적용했다.
-- STEP 02-2: Express API(계획·할 일·완료 멱등·실행 기록·회고·회고 집계)를 만들고, 모든 화면을 실제 API로 전환했다. 미리보기 데이터와 화면 집계는 삭제했다. 배포는 STEP 02-B, 내보내기는 STEP 08이다.
-- 현재 실제 사용자 데이터는 수집하지 않는다.
+- STEP 02-2: Express API(계획·할 일·완료 멱등·실행 기록·회고·회고 집계)를 만들고, 모든 화면을 실제 API로 전환했다. 미리보기 데이터와 화면 집계는 삭제했다. 내보내기는 STEP 08이다.
+- STEP 02-B: Vercel(Hobby) + Neon pds-prod로 배포했다. 운영 주소: https://t06-pds-loop.vercel.app (함수 지역 싱가포르 sin1).
+- 로그인이 없어 링크를 아는 사람은 누구나 볼 수 있다. 남이 봐도 괜찮은 내용만 넣는다.
+
+## 배포 후 점검(공개 URL, 조회만)
+
+```powershell
+$env:PROD_URL = "https://t06-pds-loop.vercel.app"; $env:EXPECTED_SHA = git rev-parse HEAD
+pnpm exec playwright test -c playwright.prod.config.ts   # GET 외 요청은 모두 차단한다
+```
+
+운영 DB 마이그레이션은 사용자가 본인 PowerShell 창에서 `PROD_DATABASE_URL`을 임시로 넣고 `node scripts/migrate.ts prod up`, `node scripts/prod-check.ts`(읽기 전용, 개수만 출력)로 실행한다(docs/reports/STEP02_B_DEPLOY.md).
 
 ## 로컬 실행 및 검증
 
