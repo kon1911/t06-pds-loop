@@ -119,3 +119,23 @@ describe("Idempotency-Key", () => {
     expect((await api(ctx).get(`/api/tasks/${task.id}`)).body.status).toBe("done");
   });
 });
+
+describe("할 일 상세의 완료 기록(화면 확인용)", () => {
+  it("GET /api/tasks/:id가 완료 기록을 DB와 같게 돌려준다(취소 표시 포함)", async () => {
+    const task = await setup();
+    expect((await api(ctx).get(`/api/tasks/${task.id}`)).body.completionRecords).toEqual([]);
+    const k = key();
+    await Promise.all([complete(task.id, k), complete(task.id, k)]);
+    let body = (await api(ctx).get(`/api/tasks/${task.id}`)).body;
+    expect(body.completionRecords).toHaveLength(1);
+    expect(body.completionRecords[0]).toMatchObject({ completionVersion: 1, cancelledAt: null });
+    await uncomplete(task.id, key());
+    await complete(task.id, key());
+    body = (await api(ctx).get(`/api/tasks/${task.id}`)).body;
+    const db = await records(task.id);
+    expect(body.completionRecords.map((r: { completionVersion: number; cancelledAt: string | null }) => [r.completionVersion, r.cancelledAt !== null])).toEqual(
+      db.map((r) => [r.completion_version, r.cancelled_at !== null]),
+    );
+    expect(body.completionRecords.filter((r: { cancelledAt: string | null }) => r.cancelledAt === null)).toHaveLength(1);
+  });
+});

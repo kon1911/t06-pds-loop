@@ -23,6 +23,7 @@ import { PlanForm, Plans } from "./Plans";
 import { Tasks } from "./Tasks";
 import { See } from "./See";
 import { Loaded, useLoad } from "./ui";
+import { readParam, writeParams } from "./urlState";
 import "./style.css";
 
 /** 첫 화면 안내 문구. CLAUDE.md의 문구와 글자 단위로 같아야 한다(E2E에서 비교). */
@@ -56,7 +57,8 @@ function App() {
         return false;
       }
     }),
-    [planId, setPlanId] = useState<string | null>(null),
+    // 대상 계획은 URL 쿼리(?plan=)에 두어 새로고침 후에도 유지한다.
+    [planId, setPlanId] = useState<string | null>(() => readParam("plan")),
     [creating, setCreating] = useState(false),
     [toast, T] = useState("");
   const plans = useLoad(() => api.listPlans("all"), []);
@@ -101,7 +103,11 @@ function App() {
   const shared = (all: Plan[]): Shared => ({
     plans: all,
     plan,
-    selectPlan: setPlanId,
+    selectPlan: (id: string) => {
+      setPlanId(id);
+      // 계획을 바꾸면 이전 계획의 열린 할 일은 닫는다.
+      writeParams({ plan: id, task: null });
+    },
     reloadPlans: plans.reload,
     notify: T,
   });

@@ -1189,3 +1189,134 @@ li.taskrow {
 .filters input[aria-label="태그 필터"] {
   max-width: 120px;
 }
+
+/* STEP 03: 카드 1~3 화면 */
+.timeline li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.timeline li time {
+  color: var(--muted);
+}
+.timeline li .reason {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+.compare {
+  margin-top: 14px;
+}
+.tablewrap {
+  overflow-x: auto;
+}
+.compare table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.compare th,
+.compare td {
+  text-align: left;
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.compare tr.changed th,
+.compare tr.changed td {
+  background: var(--pale);
+  font-weight: 600;
+}
+.compare tr.changed th {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.muted {
+  color: var(--muted);
+}
+label.inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.sortnote,
+.summarystrip {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.sortnote b,
+.summarystrip b {
+  color: var(--text);
+}
+.summarystrip a {
+  color: var(--accent);
+}
+.planlogs {
+  margin-top: 22px;
+}
+.planlogs h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.planlog {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 8px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  border-radius: 6px;
+}
+.planlog small {
+  color: var(--muted);
+}
+.planlog .linkbtn {
+  align-self: flex-start;
+}
+.planlog.highlight,
+.planlog:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: var(--pale);
+}
+.taginput {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.chips {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
+  margin: 6px 0 0;
+}
+.chips li {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px 2px 9px;
+  border-radius: 20px;
+  background: var(--pale);
+  font-size: 12px;
+}
+.chips .iconbtn {
+  padding: 2px;
+  background: transparent;
+}
+.completion {
+  font-size: 13px;
+}
+.taskopen {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}

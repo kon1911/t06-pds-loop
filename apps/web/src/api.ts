@@ -51,6 +51,15 @@ export type ExecutionLog = {
   memo: string | null;
   createdAt: string;
 };
+/** 계획 단위 실행 기록 목록의 항목: 연결된 할 일 제목을 함께 받는다. */
+export type PlanExecutionLog = ExecutionLog & { taskTitle: string };
+export type CompletionRecord = {
+  id: string;
+  completionVersion: number;
+  completedAt: string;
+  cancelledAt: string | null;
+};
+export type TaskDetail = Task & { executionLogs: ExecutionLog[]; completionRecords: CompletionRecord[] };
 export type Review = {
   id: string;
   planId: string;
@@ -81,6 +90,8 @@ export type TaskQuery = {
   status?: TaskStatus | "";
   priority?: Priority | "";
   tag?: string;
+  dueFrom?: string;
+  dueTo?: string;
   sort?: "created_at" | "due_date" | "priority" | "title" | "estimated_minutes";
   dir?: "asc" | "desc";
 };
@@ -174,9 +185,9 @@ export const api = {
   listTasks: (planId: string, q: TaskQuery = {}) =>
     request<{ items: Task[] }>(
       "GET",
-      `/plans/${planId}/tasks` + qs({ q: q.q, status: q.status, priority: q.priority, tag: q.tag, sort: q.sort, dir: q.dir }),
+      `/plans/${planId}/tasks` + qs({ q: q.q, status: q.status, priority: q.priority, tag: q.tag, due_from: q.dueFrom, due_to: q.dueTo, sort: q.sort, dir: q.dir }),
     ).then((r) => r.items),
-  getTask: (id: string) => request<Task & { executionLogs: ExecutionLog[] }>("GET", `/tasks/${id}`),
+  getTask: (id: string) => request<TaskDetail>("GET", `/tasks/${id}`),
   createTask: (planId: string, input: TaskInput) => request<Task>("POST", `/plans/${planId}/tasks`, input),
   updateTask: (id: string, input: Partial<TaskInput>) => request<Task>("PATCH", `/tasks/${id}`, input),
   deleteTask: (id: string) => request<void>("DELETE", `/tasks/${id}`),
@@ -184,6 +195,8 @@ export const api = {
   setCompletion: (id: string, action: "complete" | "uncomplete", key: string) =>
     request<{ task: Task; changed: boolean }>("POST", `/tasks/${id}/${action}`, undefined, { "Idempotency-Key": key }),
 
+  listPlanLogs: (planId: string) =>
+    request<{ items: PlanExecutionLog[] }>("GET", `/plans/${planId}/execution-logs`).then((r) => r.items),
   createLog: (taskId: string, input: LogInput) => request<ExecutionLog>("POST", `/tasks/${taskId}/execution-logs`, input),
   updateLog: (id: string, input: Partial<LogInput>) => request<ExecutionLog>("PATCH", `/execution-logs/${id}`, input),
   revertLog: (id: string) => request<ExecutionLog>("POST", `/execution-logs/${id}/revert-auto`, {}),

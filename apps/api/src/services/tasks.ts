@@ -58,11 +58,21 @@ export async function list(pool: pg.Pool, planId: string, filter: ListFilter) {
   return (await repo.listByPlan(pool, planId, filter)).map(toDto);
 }
 
-/** 할 일 상세. 실행 기록 목록을 함께 돌려준다. */
+/** 할 일 상세. 실행 기록 목록과 완료 기록(취소 포함)을 함께 돌려준다. */
 export async function get(pool: pg.Pool, id: string) {
   const row = await repo.find(pool, id);
   if (!row) throw notFound("할 일을 찾을 수 없습니다.");
-  return { ...toDto(row), executionLogs: await logs.list(pool, id) };
+  const records = await completions.listByTask(pool, id);
+  return {
+    ...toDto(row),
+    executionLogs: await logs.list(pool, id),
+    completionRecords: records.map((r) => ({
+      id: r.id,
+      completionVersion: r.completion_version,
+      completedAt: r.completed_at.toISOString(),
+      cancelledAt: r.cancelled_at?.toISOString() ?? null,
+    })),
+  };
 }
 
 export async function create(pool: pg.Pool, planId: string, input: TaskFields) {

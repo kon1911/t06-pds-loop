@@ -78,7 +78,7 @@ test("할 일: 생성·수정, 검색·필터·정렬이 서버 결과와 같다
   await dialog.getByLabel("제목", { exact: true }).fill("보고서 초안");
   await dialog.getByLabel("마감일").fill("2026-12-10");
   await dialog.getByLabel("우선순위").selectOption("high");
-  await dialog.getByLabel("태그 (쉼표로 구분)").fill("글쓰기, 회의");
+  await dialog.getByLabel("태그 (Enter 또는 쉼표로 추가)").fill("글쓰기, 회의");
   await dialog.getByLabel("예상 시간 (분)").fill("60");
   await dialog.getByRole("button", { name: "할 일 저장" }).click();
   await expect(dialog).toHaveCount(0);

@@ -41,6 +41,23 @@ export async function insertRecord(
   );
 }
 
+export type CompletionRecordRow = {
+  id: string;
+  completion_version: number;
+  completed_at: Date;
+  cancelled_at: Date | null;
+};
+
+/** 할 일의 완료 기록 전체(취소된 기록 포함). 화면에서 "완료 기록 1건"을 확인하는 데 쓴다(C21). */
+export async function listByTask(db: Queryable, taskId: string): Promise<CompletionRecordRow[]> {
+  const { rows } = await db.query<CompletionRecordRow>(
+    `SELECT id, completion_version, completed_at, cancelled_at
+       FROM completion_records WHERE task_id = $1 ORDER BY completion_version`,
+    [taskId],
+  );
+  return rows;
+}
+
 /** 현재 유효한(취소되지 않은) 완료 기록을 취소 처리한다. */
 export async function cancelActive(db: Queryable, taskId: string): Promise<void> {
   await db.query(

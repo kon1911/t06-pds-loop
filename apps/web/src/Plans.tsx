@@ -1,7 +1,7 @@
-// 계획 관리: 목록, 생성, 수정(변경 사유 필수 → 새 버전), 버전 이력, 보관.
+// 계획 관리: 목록, 생성, 수정(변경 사유 필수 → 새 버전), 버전 타임라인과 버전 비교, 보관.
 import { useState, type FormEvent } from "react";
-import { Archive, FolderOpen, Plus } from "lucide-react";
-import { api, errorMessage, priorityLabel, type Plan, type Priority } from "./api";
+import { Archive, FolderOpen, GitCompareArrows, Plus } from "lucide-react";
+import { api, errorMessage, priorityLabel, type Plan, type PlanVersion, type Priority } from "./api";
 import type { Shared } from "./main";
 import { formatSeoul } from "./time";
 import { Loaded, Modal, SaveError, formReader, useLoad } from "./ui";
@@ -216,13 +216,21 @@ function PlanDetail({ plan, close, changed }: { plan: Plan; close: () => void; c
           <h4>계획 버전 이력</h4>
           <Loaded load={versions}>
             {(items) => (
-              <ol className="versions">
-                {items.map((v) => (
-                  <li key={v.id}>
-                    V{v.versionNo} · {formatSeoul(v.createdAt)} · {v.changeReason ?? ""}
-                  </li>
-                ))}
-              </ol>
+              <>
+                <ol className="versions timeline" aria-label="버전 타임라인">
+                  {items.map((v) => (
+                    <li key={v.id} data-version={v.versionNo} aria-current={v.versionNo === plan.currentVersion ? "step" : undefined}>
+                      <b>V{v.versionNo}</b>
+                      {v.versionNo === plan.currentVersion && <span className="status s2">현재</span>}
+                      <time dateTime={v.createdAt}>{formatSeoul(v.createdAt)}</time>
+                      <span className="reason">
+                        {v.versionNo === 1 ? "최초 등록" : "변경 사유: " + (v.changeReason ?? "기록 없음")}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+                <VersionCompare versions={items} />
+              </>
             )}
           </Loaded>
           <SaveError message={error} />
@@ -239,5 +247,77 @@ function PlanDetail({ plan, close, changed }: { plan: Plan; close: () => void; c
         </>
       )}
     </Modal>
+  );
+}
+
+/** 스냅샷(plan_versions.snapshot, DB 열 이름)에서 비교할 항목. */
+const COMPARE_FIELDS: { key: string; label: string; show: (v: unknown) => string }[] = [
+  { key: "title", label: "제목", show: (v) => String(v ?? "") },
+  { key: "start_date", label: "시작일", show: (v) => String(v ?? "") },
+  { key: "end_date", label: "종료일", show: (v) => String(v ?? "") },
+  { key: "priority", label: "우선순위", show: (v) => priorityLabel[v as Priority] ?? String(v ?? "") },
+  { key: "estimated_minutes", label: "예상 시간", show: (v) => (v === null || v === undefined ? "" : v + "분") },
+  { key: "success_criteria", label: "성공 기준", show: (v) => (v === null || v === undefined || v === "" ? "미입력" : String(v)) },
+];
+
+/** 버전 비교: 기본은 최초 버전(V1)과 현재 버전. 바뀐 항목은 강조하고 "변경됨"을 글자로도 표시한다. */
+function VersionCompare({ versions }: { versions: PlanVersion[] }) {
+  const latest = versions[versions.length - 1];
+  const [fromNo, setFromNo] = useState(versions[0]?.versionNo ?? 1);
+  const from = versions.find((v) => v.versionNo === fromNo) ?? versions[0];
+  if (!from || !latest) return null;
+  const rows = COMPARE_FIELDS.map((f) => {
+    const a = f.show(from.snapshot[f.key]);
+    const b = f.show(latest.snapshot[f.key]);
+    return { ...f, a, b, changed: a !== b };
+  });
+  const changedCount = rows.filter((r) => r.changed).length;
+  return (
+    <section className="compare" aria-labelledby="compare-title">
+      <h4 id="compare-title">
+        <GitCompareArrows size={15} /> 버전 비교
+      </h4>
+      <div className="formpair">
+        <label className="inline">
+          비교할 버전
+          <select value={from.versionNo} onChange={(e) => setFromNo(Number(e.target.value))}>
+            {versions.map((v) => (
+              <option key={v.id} value={v.versionNo}>
+                V{v.versionNo}
+                {v.versionNo === 1 ? " (최초)" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="hint" data-testid="compare-summary">
+          V{from.versionNo} → 현재 V{latest.versionNo}: {versions.length === 1 ? "아직 수정한 적이 없습니다." : `바뀐 항목 ${changedCount}개`}
+        </p>
+      </div>
+      {latest.versionNo !== from.versionNo && latest.changeReason && (
+        <p className="hint">현재 버전의 변경 사유: {latest.changeReason}</p>
+      )}
+      <div className="tablewrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">항목</th>
+              <th scope="col">V{from.versionNo}</th>
+              <th scope="col">현재 V{latest.versionNo}</th>
+              <th scope="col">비교</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.key} className={r.changed ? "changed" : undefined} data-field={r.key}>
+                <th scope="row">{r.label}</th>
+                <td>{r.a}</td>
+                <td>{r.b}</td>
+                <td>{r.changed ? <span className="status s3">변경됨</span> : <span className="muted">같음</span>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }

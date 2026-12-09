@@ -47,6 +47,11 @@ export function executionLogRoutes(pool: pg.Pool): Router {
     res.json({ items: await service.list(pool, taskId) });
   });
 
+  router.get("/plans/:planId/execution-logs", async (req, res) => {
+    const planId = uuid.parse(req.params.planId);
+    res.json({ items: await service.listByPlan(pool, planId) });
+  });
+
   router.post("/tasks/:taskId/execution-logs", async (req, res) => {
     const taskId = uuid.parse(req.params.taskId);
     const body = createBody.parse(req.body);

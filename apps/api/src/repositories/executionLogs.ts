@@ -36,6 +36,21 @@ export async function listByTask(db: Queryable, taskId: string): Promise<Executi
   return rows;
 }
 
+export type PlanExecutionLogRow = ExecutionLogRow & { task_title: string };
+
+/** 계획에 속한 실행 기록 전체(삭제된 할 일의 기록은 뺀다). 할 일 제목을 함께 돌려준다(카드 3 양방향 이동). */
+export async function listByPlan(db: Queryable, planId: string): Promise<PlanExecutionLogRow[]> {
+  const { rows } = await db.query<PlanExecutionLogRow>(
+    `SELECT ${COLUMNS.split(",").map((c) => "e." + c.trim()).join(", ")}, t.title AS task_title
+       FROM execution_logs e
+       JOIN tasks t ON t.id = e.task_id AND t.deleted_at IS NULL
+      WHERE t.plan_id = $1
+      ORDER BY e.started_at, e.created_at, e.id`,
+    [planId],
+  );
+  return rows;
+}
+
 export async function findForUpdate(db: Queryable, id: string): Promise<ExecutionLogRow | null> {
   const { rows } = await db.query<ExecutionLogRow>(
     // 삭제된 할 일의 실행 기록은 수정·되돌리기 대상이 아니다(404).

@@ -104,6 +104,15 @@ export async function list(pool: pg.Pool, taskId: string): Promise<ExecutionLogD
   return (await repo.listByTask(pool, taskId)).map(toDto);
 }
 
+export type PlanExecutionLogDto = ExecutionLogDto & { taskTitle: string };
+
+/** 계획 단위 실행 기록 목록. 계획이 없으면 404. */
+export async function listByPlan(pool: pg.Pool, planId: string): Promise<PlanExecutionLogDto[]> {
+  const { rowCount } = await pool.query("SELECT 1 FROM plans WHERE id = $1", [planId]);
+  if (!rowCount) throw notFound("계획을 찾을 수 없습니다.");
+  return (await repo.listByPlan(pool, planId)).map((r) => ({ ...toDto(r), taskTitle: r.task_title }));
+}
+
 export async function create(
   pool: pg.Pool,
   taskId: string,

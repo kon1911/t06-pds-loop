@@ -144,3 +144,34 @@ describe("실행 기록 API: 입력 검증", () => {
     expect((await request(app).patch("/api/execution-logs/not-a-uuid").send({})).status).toBe(400);
   });
 });
+
+describe("계획 단위 실행 기록 목록(카드 3 양방향 이동)", () => {
+  it("계획의 실행 기록을 할 일 ID·제목과 함께 돌려주고, 삭제한 할 일과 다른 계획의 기록은 뺀다", async () => {
+    const other = (
+      await pool.query<{ id: string }>(
+        "INSERT INTO tasks (plan_id, title) VALUES ($1, '곧 삭제할 할 일') RETURNING id",
+        [planId],
+      )
+    ).rows[0].id;
+    try {
+      const { body: kept } = await createLog({ blockerReason: "목록 확인" });
+      await request(app).post(`/api/tasks/${other}/execution-logs`).send({ startedAt: START, endedAt: END });
+      await pool.query("UPDATE tasks SET deleted_at = now() WHERE id = $1", [other]);
+      const res = await request(app).get(`/api/plans/${planId}/execution-logs`);
+      expect(res.status).toBe(200);
+      const item = res.body.items.find((i: { id: string }) => i.id === kept.id);
+      expect(item).toMatchObject({ taskId, taskTitle: "API 테스트 할 일", blockerReason: "목록 확인" });
+      expect(res.body.items.every((i: { taskId: string }) => i.taskId === taskId)).toBe(true);
+      const { rows } = await pool.query("SELECT count(*)::int AS n FROM execution_logs WHERE task_id = $1", [taskId]);
+      expect(res.body.items).toHaveLength(rows[0].n);
+    } finally {
+      await pool.query("DELETE FROM execution_logs WHERE task_id = $1", [other]);
+      await pool.query("DELETE FROM tasks WHERE id = $1", [other]);
+    }
+  });
+
+  it("없는 계획은 404, 형식이 틀린 ID는 400", async () => {
+    expect((await request(app).get("/api/plans/00000000-0000-4000-8000-000000000000/execution-logs")).status).toBe(404);
+    expect((await request(app).get("/api/plans/nope/execution-logs")).status).toBe(400);
+  });
+});

@@ -43,9 +43,10 @@ STEP 02-B 결과(2026-12-09, 운영 https://t06-pds-loop.vercel.app):
 | `GET /api/plans/:id/versions` | 버전 목록(스냅샷 포함) |
 | `GET /api/plans/:planId/tasks` | 할 일 목록. `q`, `status`, `priority`, `tag`, `due_from`, `due_to`, `sort`(created_at·due_date·priority·title·estimated_minutes), `dir`. 정렬은 `기준 dir NULLS LAST → created_at ASC → id ASC`로 고정(마감일 없는 할 일은 방향과 관계없이 뒤) |
 | `POST /api/plans/:planId/tasks` | 할 일 생성(보관된 계획이면 400) |
-| `GET` · `PATCH` · `DELETE /api/tasks/:id` | 상세(실행 기록 포함) · 수정 · 소프트 삭제(204) |
+| `GET` · `PATCH` · `DELETE /api/tasks/:id` | 상세(실행 기록과 완료 기록 `completionRecords` 포함: `completionVersion`, `completedAt`, `cancelledAt`. STEP 03에서 화면 확인용으로 추가) · 수정 · 소프트 삭제(204) |
 | `POST /api/tasks/:id/complete` · `/uncomplete` | `Idempotency-Key` 헤더 필수(8~200자, 영숫자·`_`·`-`). 같은 키 재전송은 첫 응답을 그대로 돌려주고 `Idempotent-Replayed: true`. 다른 할 일·동작에 쓴 키는 422 |
 | `GET` · `POST /api/tasks/:taskId/execution-logs` | 실행 기록 목록 · 생성 |
+| `GET /api/plans/:planId/execution-logs` | 계획 단위 실행 기록 목록(STEP 03). 삭제한 할 일의 기록은 뺀다. 항목마다 `taskId`, `taskTitle`을 함께 준다(실행 기록 ↔ 할 일 양방향 이동). 정렬: 시작 시각 → 생성 시각 → ID. 없는 계획 404 |
 | `PATCH /api/execution-logs/:id` · `POST /api/execution-logs/:id/revert-auto` | 수정(실제 시간을 보내면 항상 직접 입력) · 자동 계산으로 되돌리기 |
 | `GET` · `POST /api/plans/:planId/reviews` | 회고 목록(기간 시작일 내림차순) · 생성(02-2b). 개선점의 다음 계획 반영(`appliedPlanId`)은 STEP 07 |
 | `GET` · `PATCH /api/reviews/:id` | 회고 상세 · 수정 |
@@ -110,3 +111,9 @@ routes (요청 검증, 응답 형식) → services (규칙·트랜잭션·집계
 - 앱(서버리스 함수)은 pooled 연결을 쓴다. 마이그레이션과 스키마 테스트는 세션 단위 잠금·트랜잭션을 쓰므로 direct 연결을 쓴다.
 - DB 테스트(`tests/db`)는 시작할 때 테스트 연결 문자열이 개발 DB와 같은 호스트를 가리키면 실행을 거부한다. `TEST_DATABASE_URL`과 `TEST_DATABASE_URL_POOLED`가 서로 다른 엔드포인트를 가리켜도 거부한다.
 - 비밀값은 `.env`(Git 제외)와 Vercel 환경변수에만 둔다. `VITE_` 접두사는 쓰지 않는다. 오류 로그에는 연결 문자열을 넣지 않는다.
+
+## 화면 상태와 URL(STEP 03)
+- 대상 계획(`plan`), 할 일 검색·필터·정렬(`q`, `status`, `priority`, `tag`, `due_from`, `due_to`, `sort`, `dir`), 열린 할 일(`task`)은 URL 쿼리에 둔다(`apps/web/src/urlState.ts`). 화면 이동은 해시(`#do` 등)이고 쿼리는 유지된다. 새로고침하거나 주소를 복사해 열면 같은 상태로 복원된다.
+- URL에서 읽은 값은 허용 목록·형식으로 거르고, 아니면 기본값을 쓴다(서버 400 방지). 기본값(`sort=created_at`, `dir=asc`)은 주소에 남기지 않는다. 히스토리를 늘리지 않도록 `history.replaceState`를 쓴다.
+- 정렬 설명 문장(`describeSort`)은 서버 `ORDER BY 기준 dir NULLS LAST, created_at ASC, id ASC`를 글자로 옮긴 것이다. 서버 정렬을 바꾸면 이 문장도 함께 바꾼다.
+- 계획 버전 비교는 서버가 준 버전 스냅샷(`plan_versions.snapshot`)의 값을 나란히 보여 주는 표시 기능이다(집계가 아니다).

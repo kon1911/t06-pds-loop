@@ -1,5 +1,5 @@
 // 화면 공통 부품: 서버 데이터 불러오기 상태, 대화상자, 폼 값 읽기.
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { RefreshCw, X } from "lucide-react";
 import { errorMessage } from "./api";
 
@@ -69,13 +69,17 @@ export function Modal({
   label,
   onClose,
   children,
+  role,
 }: {
   title: string;
   label?: string;
   onClose: () => void;
   children: ReactNode;
+  /** 되돌릴 수 없는 동작을 확인하는 대화상자는 "alertdialog". */
+  role?: "alertdialog";
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   useEffect(() => {
     const dlg = ref.current!;
     dlg.showModal();
@@ -84,7 +88,8 @@ export function Modal({
   return (
     <dialog
       ref={ref}
-      aria-labelledby="dialogtitle"
+      aria-labelledby={titleId}
+      role={role}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -96,7 +101,7 @@ export function Modal({
           <X size={18} />
         </button>
       </div>
-      <h2 id="dialogtitle">{title}</h2>
+      <h2 id={titleId}>{title}</h2>
       {children}
     </dialog>
   );

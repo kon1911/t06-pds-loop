@@ -1,6 +1,16 @@
+|
+ · tests/e2e/cards.spec.ts「카드 3: 실행 기록 ↔ 할 일 양방향 이동」(막힘 사유가 계획 단위 실행 기록 목록에도 표시) · docs/screenshots/card3-log-list.png|
+ · tests/e2e/cards.spec.ts「카드 3: 완료 버튼 두 번 클릭 → 화면에서 완료 기록 1건과 완료 수 +1 확인」(실행 기록 화면의 서버 집계 완료 0개 → 1개) · docs/screenshots/card3-completion-summary.png|
+ · tests/e2e/cards.spec.ts「카드 3: 완료 버튼 두 번 클릭 → 화면에서 완료 기록 1건과 완료 수 +1 확인」(할 일 상세의 완료 기록 유효 1건 = DB 1건) · docs/screenshots/card3-completion-once.png|
+ · tests/e2e/cards.spec.ts「카드 2: 정렬 기준·방향·보조 기준 글자 표시, 복합 필터·초기화, 새로고침 후 유지(URL)」(현재 정렬 기준·방향·보조 기준 문장, 같은 마감일은 등록순·마감 없음 맨 뒤) · docs/screenshots/card2-sort-filter.png|
+ · tests/e2e/cards.spec.ts「카드 2: 정렬 기준·방향·보조 기준 글자 표시, 복합 필터·초기화, 새로고침 후 유지(URL)」(상태+우선순위+태그+마감 기간 복합 필터 = 같은 조건 API 결과, 필터 초기화, 새로고침 후 유지) · docs/screenshots/card2-sort-filter.png|
+ · tests/e2e/cards.spec.ts「카드 2: 정렬 기준·방향·보조 기준 글자 표시, 복합 필터·초기화, 새로고침 후 유지(URL)」(검색어 새로고침 후 유지)|
+ · tests/e2e/cards.spec.ts「카드 2: 여러 태그 입력(추가·삭제)과 삭제 확인 대화상자」(Enter·쉼표로 여러 태그, 중복 1회, ×로 삭제 → DB 배열 일치) · docs/screenshots/card2-tag-input.png|
+ · tests/e2e/cards.spec.ts「카드 2: 여러 태그 입력(추가·삭제)과 삭제 확인 대화상자」(확인 대화상자에서 취소하면 그대로, 삭제 확인하면 소프트 삭제) · docs/screenshots/card2-delete-confirm.png|
+ · tests/e2e/cards.spec.ts「카드 1: 버전 타임라인, V1과 현재 버전 비교, 바뀐 항목 강조, 변경 사유」 · docs/screenshots/card1-version-compare.png|
 # T06 공식 평가 기준 추적표
 
-공식 번호 44개를 기준으로 관리한다. 2026-12-08 STEP 02-2c에서 실제 API(pds-test)로 실행한 테스트가 있는 항목만 로컬 PASS로 바꿨다(괄호 「」 안은 테스트 이름). 2026-12-09 STEP 02-B에서 공개 URL(https://t06-pds-loop.vercel.app, 커밋 8452fe2)에서 조회만으로 확인한 C01·C58·C82만 배포 PASS로 바꿨다. 운영 DB에 쓰기를 하지 않았으므로 저장 기능(C04~C35)은 배포 환경에서 검증하지 않았고 로컬 PASS 그대로다. 다른 항목의 미리보기 증거와 최종 제출 환경 판정은 구분하며, 아직 필요한 증거가 있으면 PENDING으로 둔다. 후속 증거는 생성 예정이며 완료 시 실제 파일 경로·실행 결과를 연결한다.
+공식 번호 44개를 기준으로 관리한다. 2026-12-08 STEP 02-2c에서 실제 API(pds-test)로 실행한 테스트가 있는 항목만 로컬 PASS로 바꿨다(괄호 「」 안은 테스트 이름). 2026-12-09 STEP 02-B에서 공개 URL(https://t06-pds-loop.vercel.app, 커밋 8452fe2)에서 조회만으로 확인한 C01·C58·C82만 배포 PASS로 바꿨다. 2026-12-09 STEP 03에서 카드 1~3 화면 보강 증거(tests/e2e/cards.spec.ts, docs/screenshots/card*.png, pds-test)를 C08·C13·C16·C18~C22·C26에 추가했다(판정 변화 없음). 실행 기록 ↔ 할 일 양방향 이동은 공식 기준 문구에 직접 대응하는 번호가 없어 보고서(STEP03_CARDS1-3.md)에만 적었다. 운영 DB에 쓰기를 하지 않았으므로 저장 기능(C04~C35)은 배포 환경에서 검증하지 않았고 로컬 PASS 그대로다. 다른 항목의 미리보기 증거와 최종 제출 환경 판정은 구분하며, 아직 필요한 증거가 있으면 PENDING으로 둔다. 후속 증거는 생성 예정이며 완료 시 실제 파일 경로·실행 결과를 연결한다.
 
 |번호|공식 평가 기준|판정|검증 방법|근거 파일 또는 수집할 증거|
 |---|---|---|---|---|

@@ -1,6 +1,8 @@
 // 실행 기록 화면: 할 일 목록(검색·필터·정렬은 서버), 할 일 생성·수정·삭제, 완료/완료 취소, 실행 기록.
-import { useRef, useState, type FormEvent } from "react";
-import { Check, Plus, RotateCcw, Search, Trash2, Undo2 } from "lucide-react";
+// 검색·필터·정렬·열린 할 일은 URL 쿼리에 두어 새로고침 후에도 유지한다(urlState.ts).
+// 실행 기록 ↔ 할 일 양방향 이동: 계획 단위 실행 기록 목록에서 할 일을 열고, 할 일 상세에서 목록의 기록으로 이동한다.
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { Check, FilterX, ListTree, Plus, RotateCcw, Search, Trash2, Undo2, X } from "lucide-react";
 import {
   api,
   ApiError,
@@ -8,6 +10,7 @@ import {
   priorityLabel,
   statusLabel,
   type ExecutionLog,
+  type PlanExecutionLog,
   type Priority,
   type Task,
   type TaskQuery,
@@ -15,7 +18,8 @@ import {
 import type { Shared } from "./main";
 import { PlanPicker } from "./Plans";
 import { formatSeoul, seoulInputToUtc, utcToSeoulInput } from "./time";
-import { Loaded, Modal, SaveError, formReader, useLoad } from "./ui";
+import { Loaded, Modal, SaveError, formReader, useLoad, type Load } from "./ui";
+import { DEFAULT_TASK_QUERY, describeSort, hasFilters, readParam, readTaskQuery, writeParams, writeTaskQuery } from "./urlState";
 
 const sortOptions: [NonNullable<TaskQuery["sort"]>, string][] = [
   ["created_at", "등록순"],
@@ -26,12 +30,36 @@ const sortOptions: [NonNullable<TaskQuery["sort"]>, string][] = [
 ];
 
 export function Tasks({ plans, plan, selectPlan, notify }: Shared) {
-  const [query, setQuery] = useState<TaskQuery>({ sort: "created_at", dir: "asc" });
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [query, setQuery] = useState<TaskQuery>(readTaskQuery);
+  const [openId, setOpenIdState] = useState<string | null>(() => readParam("task"));
+  const [focusLog, setFocusLog] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [rowError, setRowError] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const tasks = useLoad(() => (plan ? api.listTasks(plan.id, query) : Promise.resolve([])), [plan?.id, query]);
+  // 완료 수 확인용 서버 집계와 계획 단위 실행 기록 목록. 화면에서 계산하지 않는다.
+  const summary = useLoad(() => (plan ? api.reviewSummary(plan.id) : Promise.resolve(null)), [plan?.id]);
+  const planLogs = useLoad(() => (plan ? api.listPlanLogs(plan.id) : Promise.resolve([])), [plan?.id]);
+  const refresh = () => {
+    tasks.reload();
+    summary.reload();
+    planLogs.reload();
+  };
+  useEffect(() => writeTaskQuery(query), [query]);
+  function setOpenId(id: string | null) {
+    setOpenIdState(id);
+    writeParams({ task: id });
+  }
+  // 할 일 상세의 "목록에서 보기": 대화상자를 닫고 목록의 해당 실행 기록으로 이동해 강조한다.
+  useEffect(() => {
+    if (!focusLog || planLogs.state !== "ready") return;
+    const el = document.getElementById("planlog-" + focusLog);
+    if (!el) return;
+    el.scrollIntoView({ block: "center" });
+    el.focus();
+    const timer = setTimeout(() => setFocusLog(null), 4000);
+    return () => clearTimeout(timer);
+  }, [focusLog, planLogs.state]);
   // 완료 버튼: 누를 때마다 새 키를 만들고, 실패하면 키를 남겨 두었다가 재시도 때 같은 키를 다시 보낸다.
   const pendingKeys = useRef(new Map<string, string>());
 
@@ -48,7 +76,7 @@ export function Tasks({ plans, plan, selectPlan, notify }: Shared) {
     try {
       await api.setCompletion(task.id, action, key);
       pendingKeys.current.delete(slot);
-      tasks.reload();
+      refresh();
       notify(action === "complete" ? "완료로 바꿨습니다." : "진행 중으로 되돌렸습니다.");
     } catch (e) {
       // 같은 키로 다시 보내도 서버는 첫 결과만 적용한다. 키가 다른 요청에 쓰였다는 응답이면 새 키로 바꾼다.
@@ -105,6 +133,19 @@ export function Tasks({ plans, plan, selectPlan, notify }: Shared) {
           value={query.tag ?? ""}
           onChange={(e) => set({ tag: e.target.value.trim() })}
         />
+        <label className="inline">
+          마감 시작
+          <input
+            type="date"
+            aria-label="마감일 시작"
+            value={query.dueFrom ?? ""}
+            onChange={(e) => set({ dueFrom: e.target.value || undefined })}
+          />
+        </label>
+        <label className="inline">
+          마감 끝
+          <input type="date" aria-label="마감일 끝" value={query.dueTo ?? ""} onChange={(e) => set({ dueTo: e.target.value || undefined })} />
+        </label>
         <select aria-label="정렬" value={query.sort} onChange={(e) => set({ sort: e.target.value as TaskQuery["sort"] })}>
           {sortOptions.map(([v, l]) => (
             <option key={v} value={v}>
@@ -116,7 +157,25 @@ export function Tasks({ plans, plan, selectPlan, notify }: Shared) {
           <option value="asc">오름차순</option>
           <option value="desc">내림차순</option>
         </select>
+        <button
+          className="secondary"
+          disabled={!hasFilters(query)}
+          onClick={() => setQuery((q) => ({ ...DEFAULT_TASK_QUERY, sort: q.sort, dir: q.dir }))}
+        >
+          <FilterX size={14} /> 필터 초기화
+        </button>
       </div>
+      <SortNote query={query} />
+      <Loaded load={summary}>
+        {(s) =>
+          s && (
+            <p className="summarystrip" data-testid="task-summary">
+              서버 회고 집계 · 계획 수 <b data-metric="계획 수">{s.taskCount}개</b> · 완료 <b data-metric="완료">{s.completedCount}개</b>{" "}
+              <a href="#see">회고 분석에서 보기</a>
+            </p>
+          )
+        }
+      </Loaded>
       <SaveError message={rowError} />
       <Loaded load={tasks}>
         {(items) =>
@@ -151,13 +210,14 @@ export function Tasks({ plans, plan, selectPlan, notify }: Shared) {
           )
         }
       </Loaded>
+      <PlanLogList load={planLogs} focusId={focusLog} open={setOpenId} />
       {creating && (
         <TaskForm
           planId={plan.id}
           close={() => setCreating(false)}
           saved={() => {
             setCreating(false);
-            tasks.reload();
+            refresh();
             notify("할 일을 저장했습니다.");
           }}
         />
@@ -167,17 +227,127 @@ export function Tasks({ plans, plan, selectPlan, notify }: Shared) {
           id={openId}
           close={() => setOpenId(null)}
           changed={(message) => {
-            tasks.reload();
+            refresh();
             notify(message);
           }}
           removed={() => {
             setOpenId(null);
-            tasks.reload();
+            refresh();
             notify("할 일을 삭제했습니다.");
+          }}
+          showInList={(logId) => {
+            setOpenId(null);
+            setFocusLog(logId);
           }}
         />
       )}
     </section>
+  );
+}
+
+/** 현재 정렬 기준·방향과 보조 기준을 글자로 보여 준다(서버 ORDER BY와 같은 규칙). */
+function SortNote({ query }: { query: TaskQuery }) {
+  const { primary, secondary } = describeSort(query);
+  return (
+    <p className="sortnote" data-testid="sort-description" aria-live="polite">
+      <b>현재 정렬:</b> {primary} <span>· 보조 기준: {secondary}</span>
+    </p>
+  );
+}
+
+/** 계획 단위 실행 기록 목록. 각 기록에서 연결된 할 일을 연다. */
+function PlanLogList({
+  load,
+  focusId,
+  open,
+}: {
+  load: Load<PlanExecutionLog[]>;
+  focusId: string | null;
+  open: (taskId: string) => void;
+}) {
+  return (
+    <section className="planlogs" aria-labelledby="planlogs-title">
+      <h3 id="planlogs-title">
+        <ListTree size={16} /> 실행 기록 목록
+      </h3>
+      <p className="hint">이 계획의 실행 기록 전체입니다(시작 시각순). 할 일 이름을 누르면 그 할 일과 실행 기록이 열립니다.</p>
+      <Loaded load={load}>
+        {(logs) =>
+          logs.length ? (
+            <ul className="loglist">
+              {logs.map((log) => (
+                <li
+                  key={log.id}
+                  id={"planlog-" + log.id}
+                  tabIndex={-1}
+                  className={"planlog" + (focusId === log.id ? " highlight" : "")}
+                  data-plan-log-id={log.id}
+                  data-task-id={log.taskId}
+                >
+                  <span>
+                    {formatSeoul(log.startedAt)} ~ {formatSeoul(log.endedAt)} · 실제 {log.actualMinutes}분{" "}
+                    <span className={"status " + (log.actualMinutesManual ? "s3" : "s1")}>
+                      {log.actualMinutesManual ? "직접 입력" : "자동 계산"}
+                    </span>
+                  </span>
+                  {log.blockerReason && <small>막힘: {log.blockerReason}</small>}
+                  <button className="linkbtn" aria-label={"할 일 열기: " + log.taskTitle} onClick={() => open(log.taskId)}>
+                    할 일: {log.taskTitle}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="empty">이 계획에는 실행 기록이 없습니다.</p>
+          )
+        }
+      </Loaded>
+    </section>
+  );
+}
+
+/** 여러 태그 입력: Enter 또는 쉼표로 추가, ×로 삭제. 폼에는 숨은 칸(tags)으로 쉼표 구분 값을 보낸다. */
+function TagInput({ initial }: { initial: string[] }) {
+  const [tags, setTags] = useState(initial);
+  const [text, setText] = useState("");
+  function add(raw: string[]) {
+    const next = [...tags];
+    for (const t of raw.map((x) => x.trim()).filter(Boolean)) if (!next.includes(t)) next.push(t);
+    setTags(next);
+  }
+  function change(value: string) {
+    if (value.includes(",")) {
+      const parts = value.split(",");
+      add(parts.slice(0, -1));
+      setText(parts[parts.length - 1]);
+    } else setText(value);
+  }
+  function key(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      add([text]);
+      setText("");
+    } else if (e.key === "Backspace" && text === "" && tags.length) setTags(tags.slice(0, -1));
+  }
+  const pending = text.trim() && !tags.includes(text.trim()) ? [text.trim()] : [];
+  return (
+    <div className="taginput">
+      <label>
+        태그 (Enter 또는 쉼표로 추가)
+        <input value={text} maxLength={30} placeholder="예: 글쓰기" onChange={(e) => change(e.target.value)} onKeyDown={key} />
+      </label>
+      <input type="hidden" name="tags" value={[...tags, ...pending].join(",")} />
+      <ul className="chips" aria-label="입력한 태그">
+        {tags.map((t) => (
+          <li key={t}>
+            #{t}
+            <button type="button" className="iconbtn" aria-label={"태그 삭제: " + t} onClick={() => setTags(tags.filter((x) => x !== t))}>
+              <X size={12} />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -209,10 +379,7 @@ function TaskFields({ task }: { task?: Task }) {
         </label>
       </div>
       <div className="formpair">
-        <label>
-          태그 (쉼표로 구분)
-          <input name="tags" defaultValue={task?.tags.join(", ") ?? ""} />
-        </label>
+        <TagInput initial={task?.tags ?? []} />
         <label>
           예상 시간 (분)
           <input type="number" name="estimatedMinutes" min={0} step={1} placeholder="미입력" defaultValue={task?.estimatedMinutes ?? ""} />
@@ -268,11 +435,13 @@ function TaskDetail({
   close,
   changed,
   removed,
+  showInList,
 }: {
   id: string;
   close: () => void;
   changed: (message: string) => void;
   removed: () => void;
+  showInList: (logId: string) => void;
 }) {
   const detail = useLoad(() => api.getTask(id), [id]);
   const [error, setError] = useState("");
@@ -304,6 +473,7 @@ function TaskDetail({
       removed();
     } catch (err) {
       setError(errorMessage(err));
+      setConfirming(false);
       setBusy(false);
     }
   }
@@ -316,30 +486,57 @@ function TaskDetail({
               <TaskFields task={task} />
               <SaveError message={error} />
               <div className="actions">
-                {confirming ? (
-                  <>
-                    <button type="button" className="secondary" onClick={() => setConfirming(false)}>
-                      취소
-                    </button>
-                    <button type="button" className="primary danger" disabled={busy} onClick={() => void remove()}>
-                      삭제 확인
-                    </button>
-                  </>
-                ) : (
-                  <button type="button" className="secondary danger" onClick={() => setConfirming(true)}>
-                    <Trash2 size={14} /> 삭제
-                  </button>
-                )}
+                <button type="button" className="secondary danger" onClick={() => setConfirming(true)}>
+                  <Trash2 size={14} /> 삭제
+                </button>
                 <button className="primary" type="submit" disabled={busy}>
                   할 일 저장
                 </button>
               </div>
             </form>
+            {confirming && (
+              <Modal title="할 일 삭제" label="확인" role="alertdialog" onClose={() => setConfirming(false)}>
+                <p>
+                  ‘{task.title}’을(를) 삭제할까요? 목록과 회고 집계에서 빠지고, 실행 기록 {task.executionLogCount}건도 함께 보이지 않게
+                  됩니다.
+                </p>
+                <div className="actions">
+                  <button type="button" className="secondary" onClick={() => setConfirming(false)}>
+                    취소
+                  </button>
+                  <button type="button" className="primary danger" disabled={busy} onClick={() => void remove()}>
+                    삭제 확인
+                  </button>
+                </div>
+              </Modal>
+            )}
+            <h4>완료 기록</h4>
+            <p className="completion" data-testid="completion-records">
+              현재 상태 <b>{statusLabel[task.status]}</b> · 유효한 완료 기록{" "}
+              <b data-count="active">{task.completionRecords.filter((r) => r.cancelledAt === null).length}건</b> · 취소된 기록{" "}
+              <b data-count="cancelled">{task.completionRecords.filter((r) => r.cancelledAt !== null).length}건</b>
+            </p>
+            {task.completionRecords.length > 0 && (
+              <ol className="versions completions">
+                {task.completionRecords.map((r) => (
+                  <li key={r.id}>
+                    {r.completionVersion}번째 완료 · {formatSeoul(r.completedAt)}
+                    {r.cancelledAt ? ` · 취소 ${formatSeoul(r.cancelledAt)}` : " · 유효"}
+                  </li>
+                ))}
+              </ol>
+            )}
             <h4>실행 기록</h4>
             <p className="hint">시각은 서울 시간으로 입력·표시합니다. 실제 시간 합계 {task.actualMinutesTotal}분</p>
             <ul className="loglist">
               {task.executionLogs.map((log) => (
-                <LogItem key={log.id} log={log} edit={() => setLogForm(log)} reverted={() => done("자동 계산으로 되돌렸습니다.")} />
+                <LogItem
+                  key={log.id}
+                  log={log}
+                  edit={() => setLogForm(log)}
+                  reverted={() => done("자동 계산으로 되돌렸습니다.")}
+                  showInList={() => showInList(log.id)}
+                />
               ))}
             </ul>
             {!task.executionLogs.length && <p className="empty">실행 기록이 없습니다.</p>}
@@ -366,7 +563,17 @@ function TaskDetail({
   );
 }
 
-function LogItem({ log, edit, reverted }: { log: ExecutionLog; edit: () => void; reverted: () => void }) {
+function LogItem({
+  log,
+  edit,
+  reverted,
+  showInList,
+}: {
+  log: ExecutionLog;
+  edit: () => void;
+  reverted: () => void;
+  showInList: () => void;
+}) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function revert() {
@@ -393,6 +600,9 @@ function LogItem({ log, edit, reverted }: { log: ExecutionLog; edit: () => void;
       <div className="actions">
         <button className="linkbtn" onClick={edit}>
           수정
+        </button>
+        <button className="linkbtn" onClick={showInList}>
+          <ListTree size={13} /> 목록에서 보기
         </button>
         {log.actualMinutesManual && (
           <button className="linkbtn" disabled={busy} onClick={() => void revert()}>
