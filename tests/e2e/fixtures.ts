@@ -55,15 +55,19 @@ export class Seeder {
  * 본문을 못 읽어 ID를 놓칠 수 있어(실제로 1건 남았음), 요청을 가로채 서버 응답을 받은 뒤 그대로 돌려준다.
  */
 async function trackPlans(page: Page, created: Set<string>) {
-  await page.route("**/api/plans", async (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
-    const response = await route.fetch();
-    if (response.status() === 201) {
-      const id = ((await response.json()) as { id?: string }).id;
-      if (id) created.add(id);
-    }
-    await route.fulfill({ response });
-  });
+  // 계획 생성(POST /api/plans)과 회고 반영(POST /api/reviews/:id/apply → { plan })이 만든 계획을 기록한다.
+  for (const pattern of ["**/api/plans", "**/api/reviews/*/apply"]) {
+    await page.route(pattern, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      const response = await route.fetch();
+      if (response.status() === 201) {
+        const body = (await response.json()) as { id?: string; plan?: { id?: string } };
+        const id = body.plan?.id ?? body.id;
+        if (id) created.add(id);
+      }
+      await route.fulfill({ response });
+    });
+  }
 }
 
 export const test = base.extend<Fixtures, WorkerFixtures>({

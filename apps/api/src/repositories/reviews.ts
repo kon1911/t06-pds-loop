@@ -66,3 +66,14 @@ export async function update(db: Queryable, id: string, f: ReviewFields): Promis
   );
   return rows[0];
 }
+
+/** 아직 반영하지 않은 회고에만 반영 계획을 연결한다(조건부 UPDATE). 이미 연결돼 있으면 null. */
+export async function setAppliedPlan(db: Queryable, id: string, planId: string): Promise<ReviewRow | null> {
+  const { rows } = await db.query<ReviewRow>(
+    `UPDATE reviews SET applied_plan_id = $2
+      WHERE id = $1 AND applied_plan_id IS NULL
+      RETURNING ${COLUMNS}`,
+    [id, planId],
+  );
+  return rows[0] ?? null;
+}

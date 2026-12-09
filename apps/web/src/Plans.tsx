@@ -1,10 +1,13 @@
 // 계획 관리: 목록, 생성, 수정(변경 사유 필수 → 새 버전), 버전 타임라인과 버전 비교, 보관.
-import { useState, type FormEvent } from "react";
-import { Archive, FolderOpen, GitCompareArrows, Plus } from "lucide-react";
+// 회고 개선점을 반영해 만든 계획은 상세에 "이전 회고에서 반영한 개선점"과 원본 회고 링크를 보여 준다(C33).
+// 열린 계획 상세는 URL 쿼리 open=<계획 ID>로 유지한다(새로고침·회고에서 링크로 이동).
+import { useEffect, useState, type FormEvent } from "react";
+import { Archive, FolderOpen, GitCompareArrows, Plus, Undo2 } from "lucide-react";
 import { api, errorMessage, priorityLabel, type Plan, type PlanVersion, type Priority } from "./api";
 import type { Shared } from "./main";
 import { formatSeoul } from "./time";
 import { Loaded, Modal, SaveError, formReader, useLoad } from "./ui";
+import { readParam, writeParams } from "./urlState";
 
 /** 대상 계획 선택. 보관된 계획도 고를 수 있다(회고 확인용). */
 export function PlanPicker({ plans, plan, selectPlan }: Pick<Shared, "plans" | "plan" | "selectPlan">) {
@@ -22,8 +25,18 @@ export function PlanPicker({ plans, plan, selectPlan }: Pick<Shared, "plans" | "
 }
 
 export function Plans({ plans, selectPlan, reloadPlans, notify }: Shared) {
-  const [open, setOpen] = useState<Plan | null>(null);
+  const [open, setOpenState] = useState<Plan | null>(null);
   const [creating, setCreating] = useState(false);
+  const setOpen = (p: Plan | null) => {
+    setOpenState(p);
+    writeParams({ open: p?.id ?? null });
+  };
+  useEffect(() => {
+    const id = readParam("open");
+    if (!id || open) return;
+    const p = plans.find((x) => x.id === id);
+    if (p) setOpenState(p);
+  }, [plans]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
       <div className="sectionhead">
@@ -77,7 +90,8 @@ export function Plans({ plans, selectPlan, reloadPlans, notify }: Shared) {
   );
 }
 
-function PlanFields({ plan }: { plan?: Plan }) {
+/** 계획 입력 칸. 회고 반영 화면에서는 미리 채운 값(Partial)을 넘긴다. */
+export function PlanFields({ plan }: { plan?: Partial<Plan> }) {
   return (
     <>
       <label>
@@ -118,7 +132,7 @@ function PlanFields({ plan }: { plan?: Plan }) {
   );
 }
 
-function readPlan(form: HTMLFormElement) {
+export function readPlan(form: HTMLFormElement) {
   const r = formReader(form);
   return {
     title: r.str("title"),
@@ -211,6 +225,7 @@ function PlanDetail({ plan, close, changed }: { plan: Plan; close: () => void; c
           <p>
             {priorityLabel[plan.priority]} · {plan.estimatedMinutes}분
           </p>
+          {plan.sourceReviewId && <SourceReview reviewId={plan.sourceReviewId} />}
           <h4>성공 기준</h4>
           <p>{plan.successCriteria ?? "미입력"}</p>
           <h4>계획 버전 이력</h4>
@@ -318,6 +333,28 @@ function VersionCompare({ versions }: { versions: PlanVersion[] }) {
           </tbody>
         </table>
       </div>
+    </section>
+  );
+}
+
+/** 이 계획을 만든 원본 회고의 개선점과 회고로 가는 링크(C33). 값은 서버의 회고 그대로. */
+function SourceReview({ reviewId }: { reviewId: string }) {
+  const review = useLoad(() => api.getReview(reviewId), [reviewId]);
+  return (
+    <section className="sourcereview" data-testid="source-review">
+      <h4>
+        <Undo2 size={14} /> 이전 회고에서 반영한 개선점
+      </h4>
+      <Loaded load={review}>
+        {(r) => (
+          <>
+            <p className="improvement">{r.improvement}</p>
+            <a className="linkbtn" href={`?plan=${r.planId}&review=${r.id}#see`}>
+              원본 회고 보기 ({r.periodStart} ~ {r.periodEnd})
+            </a>
+          </>
+        )}
+      </Loaded>
     </section>
   );
 }

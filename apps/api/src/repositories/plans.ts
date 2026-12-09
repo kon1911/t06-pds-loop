@@ -55,11 +55,12 @@ export type PlanFields = {
   estimatedMinutes: number;
 };
 
-export async function insert(db: Queryable, f: PlanFields): Promise<PlanRow> {
+/** sourceReviewId: 회고 개선점을 반영해 만든 계획이면 원본 회고 ID(C33). */
+export async function insert(db: Queryable, f: PlanFields, sourceReviewId: string | null = null): Promise<PlanRow> {
   const { rows } = await db.query<PlanRow>(
-    `INSERT INTO plans (title, start_date, end_date, priority, success_criteria, estimated_minutes)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${COLUMNS}`,
-    [f.title, f.startDate, f.endDate, f.priority, f.successCriteria, f.estimatedMinutes],
+    `INSERT INTO plans (title, start_date, end_date, priority, success_criteria, estimated_minutes, source_review_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ${COLUMNS}`,
+    [f.title, f.startDate, f.endDate, f.priority, f.successCriteria, f.estimatedMinutes, sourceReviewId],
   );
   return rows[0];
 }

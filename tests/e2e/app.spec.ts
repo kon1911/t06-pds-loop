@@ -38,12 +38,15 @@ test("계획: 생성 → 변경 사유 없이 수정 거부 → 수정(V2) → �
   await expect(dialog.locator(".versions li").nth(1)).toContainText("범위 조정");
 
   // 새로고침 후 같은 값으로 복원(C35)
+  // 열린 상세는 주소(open=계획 ID)로 유지되어 새로고침 후에도 다시 열린다(STEP 04).
   await page.reload();
-  await expect(page.getByRole("button", { name: new RegExp(title) })).toContainText("예상 90분");
-  await page.getByRole("button", { name: new RegExp(title) }).click();
+  await expect(page).toHaveURL(/open=/);
   await expect(dialog).toContainText("2026-12-01 ~ 2026-12-14");
   await expect(dialog).toContainText("높음 · 90분");
   await expect(dialog).toContainText("주 3회 기록");
+  await dialog.getByLabel("닫기", { exact: true }).click();
+  await expect(page).not.toHaveURL(/open=/);
+  await expect(page.getByRole("button", { name: new RegExp(title) })).toContainText("예상 90분");
 
   // 별도 DB 연결로 재조회(C34), 수정 전 V1 보존(C08)
   const { rows } = await db.query(
@@ -279,9 +282,9 @@ test("회고: 화면 숫자가 서버 집계 응답과 같고, 회고를 작성�
   await expect(m("완료").locator("strong")).toHaveText(summary.completedCount + "개");
   await expect(m("지연").locator("strong")).toHaveText(summary.lateCount + "개");
   await expect(m("막힘").locator("strong")).toHaveText(summary.blockedCount + "개");
-  await expect(m("예상 시간")).toHaveText(summary.expectedMinutes + "분");
-  await expect(m("실제 시간")).toHaveText(summary.actualMinutes + "분");
-  await expect(m("차이")).toHaveText(summary.differenceMinutes + "분");
+  await expect(m("예상 시간").locator("strong")).toHaveText(summary.expectedMinutes + "분");
+  await expect(m("실제 시간").locator("strong")).toHaveText(summary.actualMinutes + "분");
+  await expect(m("차이").locator("strong")).toHaveText(summary.differenceMinutes + "분");
 
   // 화면은 집계를 직접 계산하지 않는다: 서버 응답을 바꾸면 화면도 그 값을 그대로 보여 준다.
   await page.route(`**/api/plans/${plan.id}/review-summary`, (route) =>
@@ -290,7 +293,7 @@ test("회고: 화면 숫자가 서버 집계 응답과 같고, 회고를 작성�
   await page.reload();
   await page.getByLabel("대상 계획").selectOption(plan.id);
   await expect(m("계획 수").locator("strong")).toHaveText("999개");
-  await expect(m("실제 시간")).toHaveText("12345분");
+  await expect(m("실제 시간").locator("strong")).toHaveText("12345분");
   await page.unroute(`**/api/plans/${plan.id}/review-summary`);
 
   // 회고 작성·수정, 새로고침 후 유지
@@ -299,18 +302,18 @@ test("회고: 화면 숫자가 서버 집계 응답과 같고, 회고를 작성�
   await page.getByRole("button", { name: "회고 작성" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByLabel("회고 기간 시작")).toHaveValue("2026-12-01");
-  await dialog.getByLabel("잘된 점").fill("매일 기록");
-  await dialog.getByLabel("다음 계획 개선점").fill("검토 시간 따로 잡기");
+  await dialog.getByLabel("잘한 점").fill("매일 기록");
+  await dialog.getByLabel("다음 계획에 반영할 개선점").fill("검토 시간 따로 잡기");
   await dialog.getByRole("button", { name: "회고 저장" }).click();
   const review = page.locator(".reviewitem");
-  await expect(review).toContainText("잘된 점: 매일 기록");
+  await expect(review).toContainText("잘한 점: 매일 기록");
   await review.getByRole("button", { name: "수정" }).click();
-  await dialog.getByLabel("막힘").fill("자료 대기");
+  await dialog.getByLabel("막힘 원인").fill("자료 대기");
   await dialog.getByRole("button", { name: "회고 저장" }).click();
   await page.reload();
   await page.getByLabel("대상 계획").selectOption(plan.id);
-  await expect(review).toContainText("막힘: 자료 대기");
-  await expect(review).toContainText("다음 계획 개선점: 검토 시간 따로 잡기");
+  await expect(review).toContainText("막힘 원인: 자료 대기");
+  await expect(review).toContainText("다음 계획에 반영할 개선점: 검토 시간 따로 잡기");
   // 별도 DB 연결로 재조회(C34)
   const saved = await db.query("SELECT period_start, went_well, blocker_note, improvement FROM reviews WHERE plan_id = $1", [plan.id]);
   expect(saved.rows).toEqual([

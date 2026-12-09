@@ -48,9 +48,13 @@ STEP 02-B 결과(2026-12-09, 운영 https://t06-pds-loop.vercel.app):
 | `GET` · `POST /api/tasks/:taskId/execution-logs` | 실행 기록 목록 · 생성 |
 | `GET /api/plans/:planId/execution-logs` | 계획 단위 실행 기록 목록(STEP 03). 삭제한 할 일의 기록은 뺀다. 항목마다 `taskId`, `taskTitle`을 함께 준다(실행 기록 ↔ 할 일 양방향 이동). 정렬: 시작 시각 → 생성 시각 → ID. 없는 계획 404 |
 | `PATCH /api/execution-logs/:id` · `POST /api/execution-logs/:id/revert-auto` | 수정(실제 시간을 보내면 항상 직접 입력) · 자동 계산으로 되돌리기 |
-| `GET` · `POST /api/plans/:planId/reviews` | 회고 목록(기간 시작일 내림차순) · 생성(02-2b). 개선점의 다음 계획 반영(`appliedPlanId`)은 STEP 07 |
+| `GET` · `POST /api/plans/:planId/reviews` | 회고 목록(기간 시작일 내림차순) · 생성(02-2b). 개선점(`improvement`)은 필수(STEP 04, 비우면 400 `improvement_required`) |
 | `GET` · `PATCH /api/reviews/:id` | 회고 상세 · 수정 |
-| `GET /api/plans/:id/review-summary` | 회고 집계(C28~C32, 02-2b). 쿼리 매개변수 없음(보내면 400). 응답: `planIds`, `today`, `taskCount`, `completedCount`, `lateCount`, `blockedCount`, `expectedMinutes`, `actualMinutes`, `differenceMinutes` |
+| `GET /api/plans/:id/review-summary` | 회고 집계(C28~C32, 02-2b). 쿼리 매개변수 없음(보내면 400). 응답: `planIds`, `today`, `taskCount`, `completedCount`, `lateCount`, `blockedCount`, `expectedMinutes`, `actualMinutes`, `differenceMinutes`, `completionRate`(STEP 04, 완료 ÷ 계획 수 × 100 소수 첫째 자리, 계획 수 0이면 0) |
+| `GET /api/review-summary?from=&to=` | 기간별 회고(STEP 04). 기간과 하루라도 겹치는 계획(`start_date <= to AND end_date >= from`, 보관 포함)의 할 일 전체를 같은 함수로 집계. 응답에 `kind`, `from`, `to`, `plans` 추가. from·to 필수(없으면 400 `period_required`, 순서가 틀리면 `invalid_period`) |
+| `GET /api/plans/:id/review-evidence/:metric` · `GET /api/review-evidence/:metric?from=&to=` | 지표별 근거(C83, STEP 04). metric = planned·completed·late·blocked·expected·actual·difference. 응답 `{ value, listTotal, unit, items }`: value는 집계 값, listTotal은 목록 개수 또는 합계(같아야 함). actual은 실행 기록 목록, 나머지는 할 일 목록 |
+| `GET /api/plans/:id/review-charts` · `GET /api/review-charts?from=&to=` | 차트 데이터(STEP 04): 할 일별 예상·실제·차이(`byTask`), 상태별 분포(`status`: done·late·inProgress, 합 = 계획 수), 막힘 사유 목록(`blockers`) |
+| `POST /api/reviews/:id/apply` | 개선점을 다음 계획에 반영(C33, STEP 04). 본문은 계획 생성과 같은 규칙. 한 트랜잭션: 회고 행 `FOR UPDATE` → 이미 반영이면 409 `review_already_applied`(details.appliedPlanId) → 계획 생성(`source_review_id`) + V1 → `UPDATE reviews SET applied_plan_id WHERE applied_plan_id IS NULL`. 응답 201 `{ plan, review }` |
 
 멱등 처리: 할 일 행을 `SELECT ... FOR UPDATE`로 잠근 뒤 `idempotency_keys`에서 키를 찾는다. 처음 보는 키면 상태를 바꾸고(완료는 `completion_records`에 새 버전 추가, 취소는 `cancelled_at` 기록) 응답 본문을 키와 함께 저장한다. 같은 할 일에 대한 요청이 잠금으로 직렬화되므로 다른 키 여러 개가 동시에 와도 완료 기록은 1건이다.
 
@@ -95,9 +99,10 @@ routes (요청 검증, 응답 형식) → services (규칙·트랜잭션·집계
 - 시간 단위는 분(정수, ≥ 0)이다. 할 일 예상 시간의 NULL은 "미입력"으로 표시하되 집계에서는 0으로 더한다.
 - 회고 집계(C28~C32)는 서버 한 곳(`apps/api/src/repositories/reviewSummary.ts` + `services/reviews.ts`)에서만 계산한다. 합계는 `COALESCE(SUM(...), 0)`으로 0을 보장한다. 문장 정의는 DB 계약의 `aggregates`에 있다.
   - **범위(사용자 결정 2026-12-08)**: 기간으로 할 일을 거르지 않는다. `GET /api/plans/:id/review-summary`는 해당 계획의 삭제되지 않은 할 일 전체를 집계하고, `from`·`to`를 보내면 400이다. 마감일 없는 할 일이 빠지면 C28과 어긋나기 때문이다.
-  - **기간별 회고(STEP 06)**: 선택 기간과 겹치는 계획들의 할 일 전체를 합쳐 같은 규칙으로 집계한다. 집계 함수 `summarizePlans(db, planIds, now)`가 계획 ID 목록을 받으므로 그대로 재사용한다.
+  - **기간별 회고(STEP 04 구현)**: 선택 기간과 하루라도 겹치는 계획들의 할 일 전체를 합쳐 같은 규칙으로 집계한다. 할 일을 날짜로 자르지 않는다. 집계 함수 `summarizePlans(db, planIds, now)`를 그대로 쓴다(`services/reviews.ts`의 `resolveScope` → `scopeSummary`).
   - **오늘**: C30의 오늘은 기간과 무관하게 Asia/Seoul 기준 실제 오늘이다. 서버가 주입 가능한 현재 시각(`createApp(pool, { now })`)으로 'YYYY-MM-DD'를 계산해 SQL에 넘긴다.
-  - **근거 목록**: 항목별 WHERE 조건은 `METRIC_WHERE` 한 곳에 정의하고, 집계(COUNT)와 근거 목록(`evidence()`, STEP 06 화면용)이 같은 조건을 쓴다.
+  - **근거 목록**: 항목별 WHERE 조건은 `METRIC_WHERE` 한 곳에 정의하고, 집계(COUNT)와 근거 목록(`evidence()`, `logEvidence()`), 상태별 분포(`statusBreakdown()`)가 같은 조건을 쓴다(STEP 04 `metricEvidence`, `charts`).
+  - **중복 반영 방지(STEP 04)**: 스키마 변경 없이 회고 행 잠금(`FOR UPDATE`)과 조건부 UPDATE(`applied_plan_id IS NULL`)로 막는다. `plans.source_review_id`에 UNIQUE를 거는 것은 추가 방어(운영 DB 마이그레이션 필요)로 남겨 두었다.
 - 사용자 입력은 텍스트로만 렌더링한다(innerHTML, dangerouslySetInnerHTML 금지). SQL은 항상 매개변수화한다.
 
 ## 환경 분리와 비밀 설정
@@ -117,3 +122,7 @@ routes (요청 검증, 응답 형식) → services (규칙·트랜잭션·집계
 - URL에서 읽은 값은 허용 목록·형식으로 거르고, 아니면 기본값을 쓴다(서버 400 방지). 기본값(`sort=created_at`, `dir=asc`)은 주소에 남기지 않는다. 히스토리를 늘리지 않도록 `history.replaceState`를 쓴다.
 - 정렬 설명 문장(`describeSort`)은 서버 `ORDER BY 기준 dir NULLS LAST, created_at ASC, id ASC`를 글자로 옮긴 것이다. 서버 정렬을 바꾸면 이 문장도 함께 바꾼다.
 - 계획 버전 비교는 서버가 준 버전 스냅샷(`plan_versions.snapshot`)의 값을 나란히 보여 주는 표시 기능이다(집계가 아니다).
+## 회고 화면 상태와 URL(STEP 04)
+- 회고 범위(`scope=period`, `from`, `to`)와 선택한 지표(`metric`)는 URL 쿼리에 둔다. 근거 화면은 새로고침해도 유지된다. 원본 회고 링크는 `review=<회고 ID>`로 해당 회고를 강조한다.
+- 열린 계획 상세는 `open=<계획 ID>`로 유지한다(새로고침·회고에서 반영된 계획으로 이동). 닫으면 지운다.
+- 화면은 지표 값·완료율·편차·차트 값을 서버 응답 그대로 표시한다. 막대 길이(비율)만 화면에서 그린다.

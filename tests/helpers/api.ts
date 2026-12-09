@@ -27,13 +27,15 @@ export function useApi(): Ctx {
     await migrate("up");
     ctx.pool = createPool(testUrl, 5);
     const options: AppOptions = { now: () => ctx.clock.now };
-    // POST /api/plans가 201로 만든 계획 ID를 기록한다(앱 코드는 바꾸지 않고 바깥에서 감싼다).
+    // POST /api/plans·회고 반영이 201로 만든 계획 ID를 기록한다(앱 코드는 바꾸지 않고 바깥에서 감싼다).
     const outer = express();
     outer.use((req, res, next) => {
-      if (req.method === "POST" && req.path === "/api/plans") {
+      // 회고 반영(POST /api/reviews/:id/apply)으로 만든 계획도 기록한다(응답 { plan: { id } }).
+      if (req.method === "POST" && (req.path === "/api/plans" || /^\/api\/reviews\/[^/]+\/apply$/.test(req.path))) {
         const json = res.json.bind(res);
         res.json = (body: unknown) => {
-          const id = (body as { id?: unknown } | null)?.id;
+          const b = body as { id?: unknown; plan?: { id?: unknown } } | null;
+          const id = b?.plan?.id ?? b?.id;
           if (res.statusCode === 201 && typeof id === "string") ctx.createdPlanIds.add(id);
           return json(body);
         };

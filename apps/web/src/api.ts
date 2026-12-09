@@ -74,9 +74,17 @@ export type Review = {
   createdAt: string;
   updatedAt: string;
 };
+export type ScopePlan = { id: string; title: string; startDate: string; endDate: string; status: string };
+/** 회고 범위: 계획 하나 또는 기간(그 기간과 겹치는 계획들). */
+export type ReviewScope = { planId: string } | { from: string; to: string };
 export type ReviewSummary = {
+  kind?: "plan" | "period";
+  from?: string;
+  to?: string;
+  plans?: ScopePlan[];
   planIds: string[];
   today: string;
+  completionRate: number;
   taskCount: number;
   completedCount: number;
   lateCount: number;
@@ -84,6 +92,46 @@ export type ReviewSummary = {
   expectedMinutes: number;
   actualMinutes: number;
   differenceMinutes: number;
+};
+export type MetricKey = "planned" | "completed" | "late" | "blocked" | "expected" | "actual" | "difference";
+export type TaskEvidence = {
+  kind: "task";
+  id: string;
+  planId: string;
+  title: string;
+  status: TaskStatus;
+  dueDate: string | null;
+  estimatedMinutes: number | null;
+  actualMinutes: number;
+  differenceMinutes: number;
+};
+export type LogEvidence = {
+  kind: "log";
+  id: string;
+  taskId: string;
+  taskTitle: string;
+  planId: string;
+  startedAt: string;
+  endedAt: string;
+  actualMinutes: number;
+  actualMinutesManual: boolean;
+  blockerReason: string | null;
+};
+/** 지표별 근거(C83): value(회고 값)와 listTotal(목록 개수 또는 합계)은 서버가 같은 조건으로 계산한다. */
+export type Evidence = {
+  kind: "plan" | "period";
+  plans: ScopePlan[];
+  today: string;
+  metric: MetricKey;
+  unit: "count" | "minutes";
+  value: number;
+  listTotal: number;
+  items: (TaskEvidence | LogEvidence)[];
+};
+export type ReviewCharts = {
+  byTask: { taskId: string; title: string; expectedMinutes: number; actualMinutes: number; differenceMinutes: number }[];
+  status: { done: number; late: number; inProgress: number };
+  blockers: LogEvidence[];
 };
 export type TaskQuery = {
   q?: string;
@@ -205,6 +253,22 @@ export const api = {
   createReview: (planId: string, input: ReviewInput) => request<Review>("POST", `/plans/${planId}/reviews`, input),
   updateReview: (id: string, input: Partial<ReviewInput>) => request<Review>("PATCH", `/reviews/${id}`, input),
   reviewSummary: (planId: string) => request<ReviewSummary>("GET", `/plans/${planId}/review-summary`),
+  getReview: (id: string) => request<Review>("GET", `/reviews/${id}`),
+  scopeSummary: (scope: ReviewScope) =>
+    "planId" in scope
+      ? request<ReviewSummary>("GET", `/plans/${scope.planId}/review-summary`)
+      : request<ReviewSummary>("GET", "/review-summary" + qs({ from: scope.from, to: scope.to })),
+  evidence: (scope: ReviewScope, metric: MetricKey) =>
+    "planId" in scope
+      ? request<Evidence>("GET", `/plans/${scope.planId}/review-evidence/${metric}`)
+      : request<Evidence>("GET", `/review-evidence/${metric}` + qs({ from: scope.from, to: scope.to })),
+  charts: (scope: ReviewScope) =>
+    "planId" in scope
+      ? request<ReviewCharts>("GET", `/plans/${scope.planId}/review-charts`)
+      : request<ReviewCharts>("GET", "/review-charts" + qs({ from: scope.from, to: scope.to })),
+  /** 회고 개선점을 다음 계획에 반영: 새 계획 생성 + 양방향 연결(서버 한 트랜잭션). 이미 반영했으면 409. */
+  applyReview: (reviewId: string, input: PlanInput) =>
+    request<{ plan: Plan; review: Review }>("POST", `/reviews/${reviewId}/apply`, input),
 };
 
 export const priorityLabel: Record<Priority, string> = { high: "높음", medium: "보통", low: "낮음" };

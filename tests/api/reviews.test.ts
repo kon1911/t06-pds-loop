@@ -48,17 +48,19 @@ describe("회고 API", () => {
     expect(patched.status).toBe(200);
     expect(patched.body).toMatchObject({ wentWell: null, gapNote: "C", improvement: "B", periodEnd: "2026-12-07" });
 
-    await api(ctx).post(`/api/plans/${plan.id}/reviews`).send({ periodStart: "2026-12-08", periodEnd: "2026-12-14" });
+    await api(ctx).post(`/api/plans/${plan.id}/reviews`).send({ periodStart: "2026-12-08", periodEnd: "2026-12-14", improvement: "x" });
     const other = await createPlan(ctx);
-    await api(ctx).post(`/api/plans/${other.id}/reviews`).send({ periodStart: "2026-12-01", periodEnd: "2026-12-01" });
+    await api(ctx).post(`/api/plans/${other.id}/reviews`).send({ periodStart: "2026-12-01", periodEnd: "2026-12-01", improvement: "x" });
     const list = (await api(ctx).get(`/api/plans/${plan.id}/reviews`)).body.items;
     expect(list.map((r: { periodStart: string }) => r.periodStart)).toEqual(["2026-12-08", "2026-12-01"]);
   });
 
   it("잘못된 입력은 400, 없는 계획·회고는 404이고 내부 정보가 없다", async () => {
     const plan = await createPlan(ctx);
-    const base = { periodStart: "2026-12-01", periodEnd: "2026-12-07" };
+    const base = { periodStart: "2026-12-01", periodEnd: "2026-12-07", improvement: "다음엔 일찍 시작" };
     const cases: [Record<string, unknown>, string][] = [
+      [{ ...base, improvement: undefined }, "improvement_required"],
+      [{ ...base, improvement: "   " }, "improvement_required"],
       [{ ...base, periodEnd: "2026-11-30" }, "invalid_period"],
       [{ ...base, periodStart: "2026-02-30" }, "invalid_request"],
       [{ ...base, appliedPlanId: plan.id }, "invalid_request"],

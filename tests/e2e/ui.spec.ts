@@ -122,7 +122,7 @@ test("빈 상태: 할 일이 없는 계획은 빈 목록과 0 집계를 서버 �
   for (const name of ["계획 수", "완료", "지연", "막힘"]) {
     await expect(summary.locator(`[data-metric="${name}"] strong`)).toHaveText("0개");
   }
-  await expect(page.locator('[data-metric="차이"]')).toHaveText("0분");
+  await expect(page.locator('[data-metric="차이"] strong')).toHaveText("0분");
   await expect(page.getByText("작성한 회고가 없습니다.")).toBeVisible();
 });
 
