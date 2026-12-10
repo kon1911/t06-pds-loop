@@ -1,8 +1,11 @@
 // Vercel 진입점 방식 요청(?__path=… 포함)이 모든 조회 API에서 통과하는지(pds-test).
 // 운영 Vercel은 원래 경로(/api/plans/:id/tasks)를 넘기면서 rewrite의 __path도 쿼리에 남긴다(2026-12-10 운영에서 확인).
 // 진입점(vercel.ts)이 쓰는 vercelHandler를 그대로 감싸 시험한다. 엄격한 쿼리 검사는 그대로여야 한다.
+// Vercel Node 런타임처럼 요청 객체에 원래 주소(__path 포함)를 파싱한 req.query를 자기 속성으로 먼저 붙인다
+// (주소만 고치고 이 속성을 두면 운영처럼 400이 난다).
 import request from "supertest";
 import { beforeAll, describe, expect, it } from "vitest";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { createApp } from "../../apps/api/src/app.ts";
 import { vercelHandler } from "../../apps/api/src/vercelUrl.ts";
 import { api, createPlan, createTask, useApi } from "../helpers/api.ts";
@@ -10,10 +13,19 @@ import { api, createPlan, createTask, useApi } from "../helpers/api.ts";
 const ctx = useApi();
 let vercel: ReturnType<typeof request>;
 let bare: ReturnType<typeof request>;
+/** Vercel 런타임 흉내: 원래 주소의 쿼리를 req.query 자기 속성(설정 가능, 지연 계산 아님)으로 붙인 뒤 처리기를 부른다. */
+function likeVercelRuntime(handler: (req: IncomingMessage, res: ServerResponse) => void) {
+  return (req: IncomingMessage, res: ServerResponse) => {
+    const query = Object.fromEntries(new URL(req.url ?? "/", "http://localhost").searchParams);
+    Object.defineProperty(req, "query", { value: query, configurable: true, enumerable: true, writable: true });
+    handler(req, res);
+  };
+}
+type Handler = (req: IncomingMessage, res: ServerResponse) => void;
 beforeAll(() => {
   const app = createApp(ctx.pool, { now: () => ctx.clock.now });
-  vercel = request(vercelHandler(app) as unknown as Parameters<typeof request>[0]);
-  bare = request(app);
+  vercel = request(likeVercelRuntime(vercelHandler(app) as unknown as Handler));
+  bare = request(likeVercelRuntime(app as unknown as Handler));
 });
 
 /** 운영 Vercel 방식: 원래 경로 + 기존 쿼리 + __path=<경로>. */

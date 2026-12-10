@@ -23,10 +23,16 @@ export function restoreUrl(url: string): string {
 
 type NodeHandler<Req extends { url?: string }, Res> = (req: Req, res: Res) => void;
 
-/** Vercel 함수 처리기: 주소를 정리(restoreUrl)한 뒤 앱의 라우팅·검증으로 넘긴다. 테스트도 이 함수를 그대로 쓴다. */
+/**
+ * Vercel 함수 처리기: 주소를 정리(restoreUrl)한 뒤 앱의 라우팅·검증으로 넘긴다. 테스트도 이 함수를 그대로 쓴다.
+ * Vercel Node 런타임은 요청 객체에 자체 req.query(원래 주소를 파싱한 값, __path 포함)를 자기 속성으로 붙인다.
+ * 이 속성이 Express의 req.query(정리된 req.url에서 계산)를 가리므로 지워서 Express가 다시 계산하게 한다
+ * (2026-12-10 운영: 주소만 정리했을 때도 "Unrecognized key: __path"가 계속 남).
+ */
 export function vercelHandler<Req extends { url?: string }, Res>(app: NodeHandler<Req, Res>): NodeHandler<Req, Res> {
   return (req, res) => {
     req.url = restoreUrl(req.url ?? "/");
+    if (Object.prototype.hasOwnProperty.call(req, "query")) delete (req as { query?: unknown }).query;
     app(req, res);
   };
 }
