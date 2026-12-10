@@ -112,15 +112,51 @@ describe("Vercel 진입점: __path를 지운 뒤 라우팅·검증", () => {
     }
   });
 
-  it("쓰기 요청도 같은 진입점을 거친다: Vercel 방식 주소로 할 일 생성·완료가 된다", async () => {
-    const { plan } = await seed();
-    const created = await vercel
-      .post(vercelStyle(`/api/plans/${plan.id}/tasks`))
-      .send({ title: "진입점 생성" });
-    expect(created.status, JSON.stringify(created.body)).toBe(201);
-    const done = await vercel
-      .post(vercelStyle(`/api/tasks/${created.body.id}/complete`))
-      .set("Idempotency-Key", crypto.randomUUID());
-    expect(done.status, JSON.stringify(done.body)).toBe(200);
+  it("모든 쓰기 요청도 Vercel 방식 주소(?__path=…)로 저장되고, 결과를 다시 조회하면 그대로다", async () => {
+    const v = (method: "post" | "patch" | "delete", path: string) => vercel[method](vercelStyle(path));
+    const ok = (res: { status: number; body: unknown }, status: number, what: string) =>
+      expect(res.status, what + " " + JSON.stringify(res.body)).toBe(status);
+
+    const plan = await v("post", "/api/plans").send({ title: "진입점 계획", startDate: "2026-12-01", endDate: "2026-12-31", estimatedMinutes: 120 });
+    ok(plan, 201, "계획 생성");
+    const pid = plan.body.id as string;
+    ok(await v("patch", `/api/plans/${pid}`).send({ title: "진입점 계획 수정", changeReason: "진입점 확인" }), 200, "계획 수정");
+
+    const task = await v("post", `/api/plans/${pid}/tasks`).send({ title: "진입점 할 일", estimatedMinutes: 30, tags: ["확인"] });
+    ok(task, 201, "할 일 생성");
+    const tid = task.body.id as string;
+    ok(await v("patch", `/api/tasks/${tid}`).send({ title: "진입점 할 일 수정", estimatedMinutes: 45 }), 200, "할 일 수정");
+
+    const log = await v("post", `/api/tasks/${tid}/execution-logs`).send({ startedAt: "2026-12-08T01:00:00Z", endedAt: "2026-12-08T01:40:00Z" });
+    ok(log, 201, "실행 기록 저장");
+    ok(await v("patch", `/api/execution-logs/${log.body.id}`).send({ actualMinutes: 30 }), 200, "실행 기록 수정");
+    ok(await v("post", `/api/execution-logs/${log.body.id}/revert-auto`).send({}), 200, "자동 계산으로 되돌리기");
+
+    const key = crypto.randomUUID();
+    ok(await v("post", `/api/tasks/${tid}/complete`).set("Idempotency-Key", key), 200, "완료");
+    ok(await v("post", `/api/tasks/${tid}/complete`).set("Idempotency-Key", key), 200, "같은 키로 완료 재요청");
+    const afterComplete = await vercel.get(vercelStyle(`/api/plans/${pid}/review-summary`));
+    expect(afterComplete.body.completedCount, "완료는 1회만 집계").toBe(1);
+    ok(await v("post", `/api/tasks/${tid}/uncomplete`).set("Idempotency-Key", crypto.randomUUID()), 200, "완료 취소");
+
+    const review = await v("post", `/api/plans/${pid}/reviews`).send({ periodStart: "2026-12-01", periodEnd: "2026-12-31", improvement: "진입점 확인" });
+    ok(review, 201, "회고 저장");
+    ok(await v("patch", `/api/reviews/${review.body.id}`).send({ improvement: "진입점 확인 수정" }), 200, "회고 수정");
+    const applied = await v("post", `/api/reviews/${review.body.id}/apply`).send({
+      title: "진입점 다음 계획", startDate: "2027-01-01", endDate: "2027-01-31", priority: "high", successCriteria: "확인", estimatedMinutes: 60,
+    });
+    ok(applied, 201, "다음 계획에 반영");
+
+    const deleted = await v("delete", `/api/tasks/${tid}`);
+    ok(deleted, 204, "할 일 삭제");
+    ok(await v("post", `/api/plans/${pid}/archive`).send({}), 200, "계획 보관");
+
+    // 다시 조회: 진입점을 거친 쓰기 결과가 그대로 남아 있다
+    const logs = await vercel.get(vercelStyle(`/api/plans/${pid}/execution-logs`));
+    ok(logs, 200, "실행 기록 조회");
+    const tasks = await vercel.get(vercelStyle(`/api/plans/${pid}/tasks`));
+    expect(tasks.body.items ?? tasks.body, "삭제한 할 일은 목록에 없다").toHaveLength(0);
+    const reviewNow = await vercel.get(vercelStyle(`/api/reviews/${review.body.id}`));
+    expect(reviewNow.body.improvement).toBe("진입점 확인 수정");
   });
 });
