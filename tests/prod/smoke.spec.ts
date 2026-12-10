@@ -88,6 +88,29 @@ test("없는 API 경로는 404 JSON(화면 HTML이 아님)", async ({ request })
   expect((await res.json()).error.code).toBe("not_found");
 });
 
+test("목록·회고·근거 조회 API가 Vercel 진입점을 거쳐 200(__path 거부 없음, GET만, 응답 내용은 출력하지 않음)", async ({ request }) => {
+  // 2026-12-10 운영 장애: rewrite가 붙인 __path를 엄격한 쿼리 검사가 거부(400)했다. 진입점에서 지운 뒤 넘긴다.
+  const day = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
+  const period = `from=${day.slice(0, 8)}01&to=${day}`;
+  const global = ["/api/plans", "/api/plans?status=all", `/api/review-summary?${period}`, `/api/review-evidence/completed?${period}`, `/api/review-charts?${period}`];
+  const plans = (await (await request.get("/api/plans?status=all")).json()).items as { id: string }[];
+  const id = plans[0]?.id;
+  const perPlan = id
+    ? ["tasks", "execution-logs", "reviews", "versions", "review-summary", "review-evidence/late", "review-charts"].map((p) => `/api/plans/${id}/${p}`)
+    : [];
+  const failed: string[] = [];
+  for (const path of [...global, ...perPlan]) {
+    const res = await request.get(path);
+    if (res.status() !== 200) failed.push(`${path.replace(id ?? "-", ":id")} → ${res.status()} ${(await res.text()).includes("__path") ? "(__path)" : ""}`);
+  }
+  expect(failed).toEqual([]);
+  // 계획이 하나도 없으면 계획별 경로는 건너뛴다. 없는 계획은 400이 아니라 404여야 한다(검증 전 단계에서 막히지 않음).
+  const missing = "00000000-0000-4000-8000-000000000000";
+  for (const p of ["tasks", "execution-logs", "review-summary", "review-evidence/late", "review-charts"]) {
+    expect((await request.get(`/api/plans/${missing}/${p}`)).status(), p).toBe(404);
+  }
+});
+
 test("화면 전체를 둘러봐도 번들·네트워크 응답·콘솔에 연결 문자열이나 비밀값이 없고 쓰기 요청이 없다", async ({ page }) => {
   const { blocked, bodies, consoleLines } = await guard(page);
   await page.goto("/");

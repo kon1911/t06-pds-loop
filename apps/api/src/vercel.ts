@@ -4,14 +4,15 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { attachDatabasePool } from "@vercel/functions";
 import { createApp } from "./app.ts";
 import { connectionString, createPool } from "./db.ts";
-import { restoreUrl } from "./vercelUrl.ts";
+import { vercelHandler } from "./vercelUrl.ts";
 
 const pool = createPool(connectionString("app", "pooled"));
 // 함수 인스턴스가 멈추기 전에 유휴 연결을 정리하도록 Vercel에 풀을 알린다(Fluid compute 권장 방식).
 attachDatabasePool(pool);
 const app = createApp(pool);
+// 라우팅·검증 전에 rewrite가 붙인 __path를 쿼리에서 지운다(vercelUrl.ts).
+const wrapped = vercelHandler(app);
 
 export function handle(req: IncomingMessage, res: ServerResponse) {
-  req.url = restoreUrl(req.url ?? "/");
-  app(req as Parameters<typeof app>[0], res as Parameters<typeof app>[1]);
+  wrapped(req as Parameters<typeof app>[0], res as Parameters<typeof app>[1]);
 }
